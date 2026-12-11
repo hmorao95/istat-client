@@ -35,6 +35,7 @@ Layout:
   (see its `NOTICE.md`; Istat's CC BY 4.0 allows redistribution with credit).
 - `docs/`: Sphinx site (the Docs workflow builds it; Pages deploys only once
   the repo is public).
+- `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 a PyPI dependency (`wrapkit>=0.5,<0.6`): the package logger and CLI log
@@ -215,8 +216,7 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 - New fixtures: keep them small, credit Istat and list them in
   `tests/fixtures/NOTICE.md`, saying whether they were trimmed or adapted.
 - CLI tests drive fire directly: `fire.Fire(istat.cli._Cli, command=[...])`, with
-  `istat.cli.Istat` patched to the fake-backed client. CLI output goes to the
-  current directory or to `--out`.
+  `istat.cli.Istat` patched to the fake-backed client.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Citation and data terms

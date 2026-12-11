@@ -17,9 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   shape) and `incremental.py` (look-back and upsert); the tests are split
   likewise. The console script now targets `istat.cli:cli`. Public imports
   from `istat` are unchanged.
-- The CLI writes a bare `--out`, `update-csv` or `--log-file` filename to the
-  current directory instead of an `outputs/` folder, which is no longer in
-  the repository.
 
 ## [0.1.0] - 2026-12-11
 

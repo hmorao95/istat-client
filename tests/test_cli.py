@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import fire
@@ -16,7 +17,6 @@ from tests.fakes import FLOW, KEY, REF, FakeIstat, load
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -103,15 +103,17 @@ def test_cli_data(cli: Any, tmp_path: Path, fake: FakeIstat) -> None:
         {"lastNObservations": "1"},
     )
     status = fire.Fire(cli, command=["data", FLOW, KEY, "--out", "u.csv"])
-    assert status.endswith("-> u.csv")
-    assert len(pd.read_csv(tmp_path / "u.csv")) == 48
+    assert status.endswith(f"-> {Path('outputs') / 'u.csv'}")
+    assert len(pd.read_csv(tmp_path / "outputs" / "u.csv")) == 48
     assert fire.Fire(cli, command=["data", FLOW, "X.X.X.X.X.X.X"]) == "No observations."
 
 
 def test_cli_update_csv(cli: Any, fake: FakeIstat) -> None:
     """update-csv creates, then reports nothing new."""
     command = ["update-csv", "u.csv", FLOW, KEY, "--start", "2026-08", "--tidy"]
-    assert fire.Fire(cli, command=command) == ("Wrote 48 new/revised rows -> u.csv")
+    assert fire.Fire(cli, command=command) == (
+        f"Wrote 48 new/revised rows -> {Path('outputs') / 'u.csv'}"
+    )
     again = ["update-csv", "u.csv", FLOW, KEY, "--lookback-days", "31", "--tidy"]
     assert fire.Fire(cli, command=again).startswith("Wrote 0 new/revised rows")
     assert fake.data_calls()[-1][1] == {"startPeriod": "2026-07-01"}
@@ -120,7 +122,7 @@ def test_cli_update_csv(cli: Any, fake: FakeIstat) -> None:
 def test_cli_writes_dataflows(cli: Any, tmp_path: Path) -> None:
     """--out writes the listing."""
     fire.Fire(cli, command=["dataflows", "--out", "flows.csv"])
-    assert len(pd.read_csv(tmp_path / "flows.csv")) == 6
+    assert len(pd.read_csv(tmp_path / "outputs" / "flows.csv")) == 6
 
 
 def test_dims_parsing() -> None:
@@ -148,7 +150,7 @@ def test_main_runs_and_logs_to_file(cli: Any, tmp_path: Path) -> None:
     """The log file collects the fetch summary; main returns None."""
     command = ["data", FLOW, KEY, "--log-file", "run.log", "--log-level", "info"]
     cli_module.main(command)
-    log = (tmp_path / "run.log").read_text("utf-8")
+    log = (tmp_path / "outputs" / "run.log").read_text("utf-8")
     assert f"{FLOW}/{KEY}: fetched 48 rows" in log
 
 

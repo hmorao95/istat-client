@@ -22,6 +22,10 @@ htmlcov/
 # Local cache of downloaded API responses
 .cache/
 
+# Default outputs folder: keep the folder, ignore everything written into it
+outputs/*
+!outputs/.gitkeep
+
 # OS / editors
 .DS_Store
 .idea/
