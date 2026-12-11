@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `Istat` client for the Istat SDMX web service (IstatData,
+  `esploradati.istat.it/SDMXWS/rest`, agency `IT1`, no key): `dataflows`
+  (searched in English and Italian), `dimensions` and `codes` (the codes with
+  data, optionally within a partial key), `build_key` (codes checked),
+  `data`, `availability` and `last_updated`, the
+  `to_csv`/`to_excel`/`to_parquet`/`to_json` writers, `new_observations` and
+  `update_csv`.
+- Structures come from one `availableconstraint` request (code lists cut to
+  the codes with data), not the full `references=all` structure, which runs
+  to over 10 MB for a single dataflow.
+- Data as SDMX-CSV 1.0 by content negotiation (Istat answers
+  `format=csvfilewithlabels` with a header and no rows); `labels=True` adds
+  the dimensions' labels from the structure.
+- The typed long frame, a wide frame and the tidy shape (`unit` from
+  `UNIT_MEAS` with `UNIT_MULT` folded in); polars output (`as_polars=True`,
+  `polars` extra). SDMX parsing from `wrapkit.sdmx`.
+- `RATE_LIMIT`: 4 requests a minute (one every 15 s), under Istat's 5 a
+  minute per address, counted over every request and shared by every client
+  in the process; a faster `requests_per_second` raises `RateLimitError`.
+  502/503/504 answers are retried once; a 429 or 500 is not.
+- `BotChallengeError` for a bot challenge or block page, which the client
+  never tries to pass; `IstatError` for other error answers. "No records"
+  answers are empty frames.
+- A structure message is read up to its closing tag, so a connection the
+  service leaves open after it does not stall the client.
+- Incremental CSV updates (long or tidy) that re-fetch a look-back window
+  (`lookback_days`, 730 by default) and upsert.
+- python-fire CLI (`istat`) with `dataflows`, `dimensions`, `codes`,
+  `build-key`, `availability`, `last-updated`, `data` and `update-csv`;
+  UTF-8 output when piped on Windows.
+- No response cache: nothing is stored on disk unless exported.
+- Network-mocked test suite on trimmed Istat answers, one opt-in live test,
+  Sphinx docs.
+
+[Unreleased]: https://github.com/hmorao95/istat-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/istat-client/releases/tag/v0.1.0

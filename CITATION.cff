@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "istat-client"
+abstract: >-
+  A small Python wrapper for the SDMX web service of Istat, the Italian National Institute of Statistics (IstatData, esploradati.istat.it). It searches the dataflows by English or Italian name, lists their dimensions and the codes that have data, builds series keys from dimension values, tells when a dataflow was last updated, and fetches Italian official statistics into typed long, wide or tidy pandas or polars DataFrames, with incremental CSV updates and a command-line interface, within Istat's limit of 5 queries a minute.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/hmorao95/istat-client"
+url: "https://github.com/hmorao95/istat-client"
+keywords:
+  - istat
+  - italy
+  - sdmx
+  - statistics
+  - python
+references:
+  - type: data
+    title: "IstatData"
+    authors:
+      - name: "Istituto Nazionale di Statistica (Istat)"
+    url: "https://esploradati.istat.it/databrowser/"
+    notes: "Underlying data accessed through this wrapper, licensed under Creative Commons Attribution 4.0 (CC BY 4.0). Credit Istat as the source and link to the licence."

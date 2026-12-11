@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--NSI Web Service v9.11.0.0-->
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header>
+    <message:ID>IDREF164</message:ID>
+    <message:Test>false</message:Test>
+    <message:Prepared>2026-12-11T17:08:24.3284989+01:00</message:Prepared>
+    <message:Sender id="Unknown" />
+    <message:Receiver id="Unknown" />
+  </message:Header>
+  <message:Structures>
+    <structure:Dataflows>
+      <structure:Dataflow id="151_874" agencyID="IT1" version="1.0" isFinal="true">
+        <common:Annotations>
+          <common:Annotation id="DDBDataflow">
+            <common:AnnotationTitle>F05726EDC4A4D451C11464DDE5B0C1CC</common:AnnotationTitle>
+            <common:AnnotationType>DDBDataflow</common:AnnotationType>
+          </common:Annotation>
+          <common:Annotation id="METADATA_URL">
+            <common:AnnotationType>METADATA_URL</common:AnnotationType>
+            <common:AnnotationText xml:lang="en">https://esploradati.istat.it/RefMeta/template/GenericMetadataTemplate.html?nodeId=DW&amp;metadataSetId=MS_ISTAT_TOPMETA2&amp;reportId=DCCV_TAXDISOCCUMENS1&amp;lang=en&amp;BaseUrlMDA=https://esploradati.istat.it/METADATA_API</common:AnnotationText>
+            <common:AnnotationText xml:lang="it">https://esploradati.istat.it/RefMeta/template/GenericMetadataTemplate.html?nodeId=DW&amp;metadataSetId=MS_ISTAT_TOPMETA2&amp;reportId=DCCV_TAXDISOCCUMENS1&amp;lang=it&amp;BaseUrlMDA=https://esploradati.istat.it/METADATA_API</common:AnnotationText>
+          </common:Annotation>
+          <common:Annotation id="LAST_UPDATE">
+            <common:AnnotationTitle>2026-12-02T09:04:36.729Z</common:AnnotationTitle>
+            <common:AnnotationType>LAST_UPDATE</common:AnnotationType>
+          </common:Annotation>
+        </common:Annotations>
+        <common:Name xml:lang="en">Unemployment rate  - monthly data</common:Name>
+        <common:Name xml:lang="it">Tasso di disoccupazione  - dati mensili</common:Name>
+        <structure:Structure>
+          <Ref id="DCCV_TAXDISOCCUMENS1" version="1.0" agencyID="IT1" package="datastructure" class="DataStructure" />
+        </structure:Structure>
+      </structure:Dataflow>
+    </structure:Dataflows>
+  </message:Structures>
+</message:Structure>

@@ -1,0 +1,39 @@
+name: Publish
+
+# Only a published release publishes, from its tag, to PyPI as istat-client
+# (Trusted Publishing). There is no manual trigger: it could run from any
+# branch and upload whatever is there.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write # required for PyPI Trusted Publishing (OIDC)
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      # Actions are pinned to a commit, not a tag: this job can upload to PyPI,
+      # and a tag can be moved to other code. Dependabot keeps the pins current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Version consistency (tag == pyproject == CITATION == __version__)
+        run: |
+          pyproject=$(grep -m1 '^version = ' pyproject.toml | sed -E 's/^version = "([^"]+)".*/\1/')
+          citation=$(grep -m1 '^version:' CITATION.cff | sed -E 's/^version: *"?([0-9][0-9.]*).*/\1/')
+          module=$(grep -m1 '^__version__ = ' src/istat/__init__.py | sed -E 's/^__version__ = "([^"]+)".*/\1/')
+          tag="${GITHUB_REF_NAME#v}"
+          echo "pyproject=$pyproject citation=$citation module=$module tag=$tag"
+          test "$pyproject" = "$citation" && test "$pyproject" = "$module" && test "$pyproject" = "$tag"
+
+      - name: Build
+        run: uv build
+
+      - name: Publish to PyPI
+        run: uv publish

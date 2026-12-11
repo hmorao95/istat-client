@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--NSI Web Service v9.11.0.0-->
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header>
+    <message:ID>IDREF133</message:ID>
+    <message:Test>false</message:Test>
+    <message:Prepared>2026-12-11T17:02:46.1865592+01:00</message:Prepared>
+    <message:Sender id="Unknown" />
+    <message:Receiver id="Unknown" />
+  </message:Header>
+  <message:Structures>
+    <structure:Dataflows>
+      <structure:Dataflow id="101_1015" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/101_1015/1.0">
+        <common:Name xml:lang="en">Crops</common:Name>
+        <common:Name xml:lang="it">Coltivazioni</common:Name>
+      </structure:Dataflow>
+      <structure:Dataflow id="151_874" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/151_874/1.0">
+        <common:Name xml:lang="en">Unemployment rate  - monthly data</common:Name>
+        <common:Name xml:lang="it">Tasso di disoccupazione  - dati mensili</common:Name>
+      </structure:Dataflow>
+      <structure:Dataflow id="151_874_DF_DCCV_TAXDISOCCUMENS1_1" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/151_874_DF_DCCV_TAXDISOCCUMENS1_1/1.0">
+        <common:Name xml:lang="en">Unemployment rate - monthly data</common:Name>
+        <common:Name xml:lang="it">Tasso di disoccupazione - dati mensili</common:Name>
+      </structure:Dataflow>
+      <structure:Dataflow id="151_884" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/151_884/1.0">
+        <common:Name xml:lang="en">Unemployment rate - quarterly seasonally adjusted data</common:Name>
+        <common:Name xml:lang="it">Tasso di disoccupazione - dati trimestrali destagionalizzati</common:Name>
+      </structure:Dataflow>
+      <structure:Dataflow id="167_744_DF_DCSP_NIC1B2015_1" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/167_744_DF_DCSP_NIC1B2015_1/1.0">
+        <common:Name xml:lang="en">Consumer prices for the whole nation (Nic) - monthly data from 2016 onwards (base 2015) - Key data</common:Name>
+        <common:Name xml:lang="it">Prezzi al consumo per l’intera collettività (Nic) - mensili dal 2016 (base 2015) - Principali dati</common:Name>
+      </structure:Dataflow>
+      <structure:Dataflow id="167_745_DF_DCSP_NIC1B2025_1" agencyID="IT1" version="1.0" isExternalReference="true" isFinal="true" structureURL="https://esploradati.istat.it/SDMXWS/rest/dataflow/IT1/167_745_DF_DCSP_NIC1B2025_1/1.0">
+        <common:Name xml:lang="en">Consumer prices for the whole nation (Nic) - monthly data from 2026 onwards (base 2025) - Key data</common:Name>
+        <common:Name xml:lang="it">Prezzi al consumo per l’intera collettività (Nic) - mensili dal 2026 (base 2025) - Principali dati</common:Name>
+      </structure:Dataflow>
+    </structure:Dataflows>
+  </message:Structures>
+</message:Structure>
