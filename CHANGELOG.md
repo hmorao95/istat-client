@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout: `core.py` is split into
+  `cli.py` (the Fire CLI, `main()` and `cli()`, moved from `__main__.py`),
+  `client.py` (`Istat`, `BASE_URL`, `RATE_LIMIT`), `exceptions.py`
+  (`IstatError`, `BotChallengeError`), `parsing.py` (dataflow references,
+  keys, structure messages, `AGENCY`, `KeySpec`), `frames.py` (labels, tidy
+  shape) and `incremental.py` (look-back and upsert); the tests are split
+  likewise. The console script now targets `istat.cli:cli`. Public imports
+  from `istat` are unchanged.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

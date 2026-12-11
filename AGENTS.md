@@ -16,9 +16,20 @@ updates and a python-fire CLI. There is no response cache.
 
 Layout:
 
-- `src/istat/`: the package (`core.py` is the whole implementation;
-  `__init__.py` re-exports and holds `__version__`; `__main__.py` holds the
-  console-script target `cli()`, which also makes piped output UTF-8).
+- `src/istat/`: the package.
+  - `__init__.py`: re-exports the public API and holds `__version__`.
+  - `__main__.py`: `python -m istat`, which runs `istat.cli.cli`.
+  - `cli.py`: the Fire CLI (`_Cli`, `main()`) and the console-script target
+    `cli()`, which also makes piped output UTF-8.
+  - `client.py`: the `Istat` client, `BASE_URL`, `RATE_LIMIT`; the only
+    module that makes HTTP requests.
+  - `exceptions.py`: `IstatError`, `BotChallengeError` (and wrapkit's
+    `RateLimitError`, re-exported).
+  - `parsing.py`: dataflow references, keys, structure messages, `AGENCY`,
+    `KeySpec`, code checks (no HTTP).
+  - `frames.py`: dimension labels and the tidy shape (no HTTP).
+  - `incremental.py`: the look-back window and the upsert for `update_csv`
+    (no HTTP).
 - `tests/`: network-mocked pytest suite, plus one test marked `live`.
   `tests/fixtures/` holds small Istat answers, trimmed, and one adapted file
   (see its `NOTICE.md`; Istat's CC BY 4.0 allows redistribution with credit).
@@ -185,7 +196,7 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 - **No caching**: never store API answers on disk; do not add a response
   cache. The only memos are in-memory, per client: the dataflow list and the
   structures.
-- **CLI entry point**: the console script targets `istat.__main__:cli`,
+- **CLI entry point**: the console script targets `istat.cli:cli`,
   which returns None (a non-None value would be printed again by `sys.exit`
   and exit 1).
 - **Imports**: this package never imports fire directly; wrapkit's CLI helpers
@@ -193,16 +204,19 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 
 ## Tests
 
-- Feed the fake service in `tests/test_istat.py` (`FakeIstat.request`, which
+- Tests are split by module (`tests/test_<module>.py`), with the live test in
+  `tests/test_live.py`.
+- Feed the fake service in `tests/fakes.py` (`FakeIstat.request`, which
   routes paths to fixtures and treats unknown data paths as "no records"; it
   ignores `startPeriod`, so assert on the parameters sent) by monkeypatching
-  `Istat._request` (the `client` fixture), or pass a `FakeSession` of
+  `Istat._request` (the `client` fixture in `tests/conftest.py`), or pass a `FakeSession` of
   streamed `FakeResponse`s.
 - `tests/conftest.py` records wrapkit's sleeps and clears the shared throttle
   state, so the 15 s spacing costs nothing in tests.
 - New fixtures: keep them small, credit Istat and list them in
   `tests/fixtures/NOTICE.md`, saying whether they were trimmed or adapted.
-- CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(istat.cli._Cli, command=[...])`, with
+  `istat.cli.Istat` patched to the fake-backed client.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Citation and data terms
