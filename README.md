@@ -68,8 +68,8 @@ uv run istat dataflows --search disoccupazione
 uv run istat data 151_874 M.IT.UNEM_R.Y.9.Y15-74. --last-n 3 --tidy --out unemployment.csv
 ```
 
-A bare output filename is written into an `outputs/` folder in the current
-directory. Pass a path with a directory to write elsewhere.
+A bare output filename is written into the current directory. Pass a path
+with a directory to write elsewhere.
 
 ## Usage from Python
 
@@ -300,7 +300,7 @@ On the command line, two flags work with any command (before or after it):
 # Colored log lines on stderr; stdout keeps only the command's output
 uv run istat data 151_874 M.IT.UNEM_R.Y.9.Y15-74. --last-n 2 --log-level info
 
-# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+# Also append a full DEBUG log with timestamps
 uv run istat update-csv unemployment.csv 151_874 M.IT.UNEM_R.Y.9.Y15-74. --log-file istat.log
 ```
 

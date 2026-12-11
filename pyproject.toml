@@ -37,7 +37,7 @@ Issues = "https://github.com/hmorao95/istat-client/issues"
 [project.scripts]
 # cli(), not main(): the console-script wrapper passes the entry point's return
 # value to sys.exit, so the target must return None.
-istat = "istat.__main__:cli"
+istat = "istat.cli:cli"
 [dependency-groups]
 dev = [
     "ruff>=0.4.8",

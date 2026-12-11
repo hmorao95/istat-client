@@ -4,6 +4,8 @@ API reference
 Client
 ------
 
+.. automodule:: istat.client
+
 .. autoclass:: istat.Istat
    :members:
    :undoc-members:
@@ -18,6 +20,8 @@ Client
 
 Keys and periods
 ----------------
+
+.. automodule:: istat.parsing
 
 .. function:: istat.build_key(dimensions, values)
 
@@ -40,6 +44,8 @@ Keys and periods
 
 Errors
 ------
+
+.. automodule:: istat.exceptions
 
 .. autoclass:: istat.IstatError
 
@@ -65,7 +71,18 @@ Constants
    request. A client built with a faster ``requests_per_second`` raises
    ``istat.RateLimitError``.
 
+Reshaping and incremental updates
+---------------------------------
+
+.. automodule:: istat.frames
+
+.. automodule:: istat.incremental
+
 Command line
 ------------
+
+.. automodule:: istat.cli
+
+.. autofunction:: istat.cli.cli
 
 .. autofunction:: istat.main

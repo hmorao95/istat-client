@@ -10,23 +10,12 @@ wide or tidy time series, within Istat's limit of 5 queries a minute.
 from istat import Istat
 ```
 
-```{include} ../README.md
-:start-after: "## Usage from Python"
-:end-before: "## Command line"
-```
+```{toctree}
+:maxdepth: 2
+:caption: Guide
 
-## Command line
-
-```{include} ../README.md
-:start-after: "## Command line"
-:end-before: "## Logging"
-```
-
-## Logging
-
-```{include} ../README.md
-:start-after: "## Logging"
-:end-before: "## Development"
+installation
+usage
 ```
 
 ```{toctree}

@@ -5,8 +5,11 @@ This package wraps the SDMX web service of Istat, the Italian National
 Institute of Statistics (IstatData, ``esploradati.istat.it``): prices,
 labour, national accounts, population, agriculture, industry and Istat's
 other dataflows, each dataflow's series addressed by a dot-separated key.
-The implementation lives in :mod:`istat.core`; the names most callers need
-are re-exported here, so ``from istat import Istat`` is enough.
+The client is in :mod:`istat.client`, the exceptions in
+:mod:`istat.exceptions`, the pure helpers in :mod:`istat.parsing`,
+:mod:`istat.frames` and :mod:`istat.incremental`, and the command line in
+:mod:`istat.cli`; the names most callers need are re-exported here, so
+``from istat import Istat`` is enough.
 
 Exports:
     Istat: The client for dataflows, dimensions, codes, availability and data.
@@ -30,20 +33,10 @@ Exports:
 
 from __future__ import annotations
 
-from istat.core import (
-    AGENCY,
-    BASE_URL,
-    RATE_LIMIT,
-    Availability,
-    BotChallengeError,
-    Istat,
-    IstatError,
-    KeySpec,
-    RateLimitError,
-    build_key,
-    main,
-    parse_period,
-)
+from istat.cli import main
+from istat.client import BASE_URL, RATE_LIMIT, Istat
+from istat.exceptions import BotChallengeError, IstatError, RateLimitError
+from istat.parsing import AGENCY, Availability, KeySpec, build_key, parse_period
 
 __version__ = "0.1.0"
 

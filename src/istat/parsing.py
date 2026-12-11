@@ -1,0 +1,298 @@
+"""
+Dataflow references, series keys and structure messages.
+
+Pure helpers, no HTTP: they parse and check the dataflow references and keys
+a caller writes, read Istat's structure messages (the dataflow list with its
+English and Italian names, the ``availableconstraint`` structure and the
+dataflow's ``LAST_UPDATE`` annotation) and check dimension names and codes
+against a structure. The SDMX parsing itself comes from :mod:`wrapkit.sdmx`.
+"""
+
+from __future__ import annotations
+
+import numbers  # Accepts numpy integers where ints are.
+from collections.abc import Mapping, Sequence  # Keys and code lists.
+from typing import TYPE_CHECKING
+
+import pandas as pd  # The tabular data type returned throughout.
+from wrapkit import sdmx
+
+from istat.exceptions import IstatError
+
+if TYPE_CHECKING:
+    # Imported only for type checking; these names are used purely in annotations.
+    import xml.etree.ElementTree as ET
+
+__all__ = ["AGENCY", "Availability", "KeySpec", "build_key", "parse_period"]
+
+#: The agency that maintains every IstatData dataflow.
+AGENCY = "IT1"
+
+#: What a series key argument accepts: a key string (``M.IT.UNEM_R.Y.1+2..``;
+#: empty parts are wildcards, ``+`` joins alternatives), a mapping of
+#: dimension ids to a code, a list of codes or ``None`` (wildcard), or
+#: ``None`` for every series of the dataflow.
+KeySpec = str | Mapping[str, str | Sequence[str] | None] | None
+
+#: The availability of a dataflow (re-exported from :mod:`wrapkit.sdmx`).
+Availability = sdmx.Availability
+
+#: Turn an SDMX period label into the first day of the period.
+parse_period = sdmx.parse_period
+
+#: Build a series key from dimension values, in key order.
+build_key = sdmx.build_key
+
+# The service, as error messages name it.
+_SOURCE = "Istat"
+
+# A reference a user writes, for error messages.
+_FLOW_EXAMPLE = "151_874 or IT1,151_874"
+_KEY_EXAMPLE = "M.IT.UNEM_R.Y.9.Y15-74."
+
+# SDMX-ML 2.1 namespaces, for the parts wrapkit does not read.
+_NS = {
+    "str": "http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure",
+    "com": "http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common",
+}
+_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+# --------------------------------------------------------------------------- #
+# Dataflows and keys
+# --------------------------------------------------------------------------- #
+def _flow(flow: str) -> sdmx.FlowRef:
+    """
+    Parse and check a dataflow reference; a bare id belongs to ``IT1``.
+
+    Args:
+        flow (str): ``151_874``, ``IT1,151_874`` or ``IT1,151_874,1.0``.
+
+    Returns:
+        sdmx.FlowRef: The parts, with the agency.
+    """
+    return sdmx.parse_flow(flow, default_agency=AGENCY, example=_FLOW_EXAMPLE)
+
+
+def _flow_ref(ref: sdmx.FlowRef) -> str:
+    """
+    Return the dataflow reference a data or availability query takes.
+
+    Args:
+        ref (sdmx.FlowRef): The dataflow.
+
+    Returns:
+        str: ``AGENCY,ID`` (the latest version) or ``AGENCY,ID,VERSION``.
+    """
+    head = f"{ref.agency or AGENCY},{ref.id}"
+    return f"{head},{ref.version}" if ref.version else head
+
+
+def _key(key: str) -> str:
+    """
+    Normalise and check a key string.
+
+    Args:
+        key (str): Codes joined by dots; ``all`` (or nothing) for every
+            series.
+
+    Returns:
+        str: The key without blanks (``all`` for an empty one).
+    """
+    return sdmx.key_text(key, example=_KEY_EXAMPLE)
+
+
+# --------------------------------------------------------------------------- #
+# Structure messages
+# --------------------------------------------------------------------------- #
+def _xml(text: str) -> ET.Element:
+    """
+    Parse an SDMX-ML message (see :func:`wrapkit.sdmx.parse_xml`).
+
+    Args:
+        text (str): The XML document.
+
+    Returns:
+        ET.Element: The root element.
+    """
+    return sdmx.parse_xml(text, source=_SOURCE, error=IstatError)
+
+
+def _name_in(element: ET.Element, lang: str) -> str:
+    """
+    Return an element's name in one language, or ``""``.
+
+    Args:
+        element (ET.Element): A dataflow, concept or code.
+        lang (str): ``en`` or ``it``.
+
+    Returns:
+        str: The name.
+    """
+    for name in element.findall("com:Name", _NS):
+        if name.get(_XML_LANG) == lang and name.text:
+            return name.text.strip()
+    return ""
+
+
+def _parse_dataflows(text: str) -> pd.DataFrame:
+    """
+    Read the dataflow list, with the English and Italian names.
+
+    Args:
+        text (str): A ``dataflow/IT1/all`` structure message (stubs suffice).
+
+    Returns:
+        pd.DataFrame: Columns ``[agency, flow, version, name, name_it]``,
+        sorted by agency and flow.
+    """
+    frame = sdmx.parse_dataflows_xml(text, source=_SOURCE, error=IstatError)
+    italian = {
+        (d.get("agencyID", ""), d.get("id", "")): _name_in(d, "it")
+        for d in _xml(text).iter(f"{{{_NS['str']}}}Dataflow")
+    }
+    frame["name_it"] = [
+        italian.get((a, f), "") for a, f in zip(frame["agency"], frame["flow"], strict=True)
+    ]  # fmt: skip
+    return frame[["agency", "flow", "version", "name", "name_it"]]
+
+
+def _last_update(root: ET.Element, flow_id: str) -> pd.Timestamp | None:
+    """
+    Read a dataflow's ``LAST_UPDATE`` annotation.
+
+    Istat's content constraints carry no ``validFrom``; the dataflow itself
+    says when its data last changed.
+
+    Args:
+        root (ET.Element): A structure message holding the dataflow.
+        flow_id (str): The dataflow id.
+
+    Returns:
+        pd.Timestamp | None: The time (UTC), or ``None`` when not given.
+    """
+    for flow in root.iter(f"{{{_NS['str']}}}Dataflow"):
+        if flow.get("id") != flow_id:
+            continue
+        for note in flow.findall("com:Annotations/com:Annotation", _NS):
+            if note.get("id") == "LAST_UPDATE":
+                return _utc(note.findtext("com:AnnotationTitle", "", _NS))
+    return None
+
+
+def _utc(text: str) -> pd.Timestamp | None:
+    """
+    Parse a timestamp as UTC.
+
+    Args:
+        text (str): Such as ``2026-12-02T09:04:36.729Z``.
+
+    Returns:
+        pd.Timestamp | None: The time, or ``None`` when it is not one.
+    """
+    try:
+        stamp = pd.Timestamp(text.strip())
+    except ValueError:
+        return None
+    if pd.isna(stamp):
+        return None
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
+def _parse_structure(text: str, ref: sdmx.FlowRef) -> sdmx.Structure:
+    """
+    Read an ``availableconstraint`` answer with its references.
+
+    The answer holds the dataflow, its data structure, the concepts, the
+    dimensions' code lists cut to the codes with data and the "actual"
+    content constraint. Istat's constraint has no ``validFrom``, so the
+    update time comes from the dataflow's ``LAST_UPDATE`` annotation.
+
+    Args:
+        text (str): The structure message.
+        ref (sdmx.FlowRef): The dataflow asked for.
+
+    Returns:
+        sdmx.Structure: The parsed structure.
+    """
+    spec = sdmx.parse_structure_xml(text, ref, source=_SOURCE, error=IstatError)
+    if spec.availability is not None:
+        updated = _last_update(_xml(text), ref.id)
+        spec = spec._replace(availability=spec.availability._replace(updated=updated))
+    return spec
+
+
+# --------------------------------------------------------------------------- #
+# Dimensions, codes and counts
+# --------------------------------------------------------------------------- #
+def _find_dimension(spec: sdmx.Structure, name: str) -> sdmx.Component:
+    """
+    Find a dimension by id, ignoring case.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        name (str): The id.
+
+    Returns:
+        sdmx.Component: The dimension.
+
+    Raises:
+        ValueError: If there is none.
+    """
+    wanted = name.strip().upper()
+    found = {d.id.upper(): d for d in spec.dimensions}.get(wanted)
+    if found is None:
+        dims = ", ".join(d.id for d in spec.dimensions)
+        msg = f"{spec.flow.id} has no dimension {name!r}; its dimensions are {dims}."
+        raise ValueError(msg)
+    return found
+
+
+def _check_codes(spec: sdmx.Structure, key: str) -> None:
+    """
+    Check every code of a key against its dimension's codes with data.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        key (str): The key, one part per dimension.
+
+    Raises:
+        ValueError: If a code has no data in its dimension (with a hint when
+            only its case differs).
+    """
+    for dim, part in zip(spec.dimensions, key.split("."), strict=True):
+        listing = spec.codelists.get(dim.codelist) if dim.codelist else None
+        if not listing:
+            continue
+        for code in filter(None, part.split("+")):
+            if code in listing:
+                continue
+            close = [c for c in listing if c.lower() == code.lower()]
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            msg = (
+                f"{code!r} is not a code with data in {spec.flow.id}'s "
+                f"{dim.id}.{hint} See codes({spec.flow.id!r}, {dim.id!r})."
+            )
+            raise ValueError(msg)
+
+
+def _count(value: int | None, name: str) -> str | None:
+    """
+    Check an observation count.
+
+    Args:
+        value (int | None): The count.
+        name (str): The argument name.
+
+    Returns:
+        str | None: The count as text, or ``None``.
+
+    Raises:
+        ValueError: If the count is not a positive whole number.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 1:
+        msg = f"{name} must be a positive whole number, got {value!r}."
+        raise ValueError(msg)
+    return str(int(value))

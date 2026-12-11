@@ -1,0 +1,77 @@
+"""
+Reshaping the typed long frame: dimension labels and the tidy shape.
+
+Pure helpers, no HTTP. Istat's ``format=csvfilewithlabels`` answers with a
+header and no rows, so labels are joined from the structure's code lists; the
+tidy shape uses Istat's unit attribute ``UNIT_MEAS``.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from wrapkit import sdmx
+
+if TYPE_CHECKING:
+    # Imported only for type checking; these names are used purely in annotations.
+    from collections.abc import Sequence
+
+    import pandas as pd
+
+# The columns of the long frame used here.
+_KEY = sdmx.KEY
+_PERIOD = sdmx.PERIOD
+_DATE = sdmx.DATE
+_VALUE = sdmx.VALUE
+_LABEL = sdmx.LABEL
+
+# Istat's unit attribute (UNIT_MEAS, not SDMX's UNIT_MEASURE).
+_UNIT = "unit_meas"
+
+# The tidy shape's compared columns.
+_TIDY_VALUES = ("value", "unit")
+
+
+def _with_labels(
+    frame: pd.DataFrame, dims: Sequence[str], spec: sdmx.Structure
+) -> pd.DataFrame:
+    """
+    Add each dimension's labels after its code column.
+
+    Istat's ``format=csvfilewithlabels`` answers with a header and no rows,
+    so the labels come from the structure's code lists instead.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+        dims (Sequence[str]): Its dimension columns.
+        spec (sdmx.Structure): The dataflow's structure.
+
+    Returns:
+        pd.DataFrame: A copy with ``<dimension>_label`` columns.
+    """
+    out = frame.copy()
+    by_id = {d.id.lower(): d for d in spec.dimensions}
+    for dim in dims:
+        component = by_id.get(dim)
+        listing = (
+            spec.codelists.get(component.codelist, {})
+            if component is not None and component.codelist
+            else {}
+        )
+        out.insert(
+            list(out.columns).index(dim) + 1, f"{dim}{_LABEL}", out[dim].map(listing)
+        )
+    return out
+
+
+def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Reshape a long frame to the tidy shape, with Istat's unit attribute.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+
+    Returns:
+        pd.DataFrame: ``date``, the key's dimensions, ``value`` and ``unit``.
+    """
+    return sdmx.to_tidy(frame, unit=_UNIT)
