@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   shape) and `incremental.py` (look-back and upsert); the tests are split
   likewise. The console script now targets `istat.cli:cli`. Public imports
   from `istat` are unchanged.
+- Pre-commit hooks are pinned to commit SHAs (ruff and codespell at the
+  versions in `uv.lock`) and now also run validate-pyproject, uv-lock, zizmor,
+  actionlint and check-github-workflows.
+- An `.editorconfig` and a pull request template were added.
+
+### Security
+
+- Every action in the CI and Docs workflows is pinned to a commit SHA, the
+  workflows no longer keep the GitHub token in the checkout
+  (`persist-credentials: false`) and run with read-only contents permission
+  (the Pages deploy job alone may write to Pages and request an OIDC token),
+  and Dependabot waits seven days after a release before proposing it
+  (`cooldown`).
 
 ## [0.1.0] - 2026-12-11
 
