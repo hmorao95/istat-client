@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
+  refuses Excel output to a `.xls` name instead of writing an `.xlsx`
+  workbook under it.
 - Code moved to the standard wrapper layout: `core.py` is split into
   `cli.py` (the Fire CLI, `main()` and `cli()`, moved from `__main__.py`),
   `client.py` (`Istat`, `BASE_URL`, `RATE_LIMIT`), `exceptions.py`
