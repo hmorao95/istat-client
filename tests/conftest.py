@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import pytest
-from wrapkit import http
 
 from istat import Istat
 from tests.fakes import FakeIstat
 
+# wrapkit's fixtures: fresh throttles and recorded sleeps.
+pytest_plugins = ["wrapkit.testing"]
+
 
 @pytest.fixture(autouse=True)
-def sleeps(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> list[float]:
+def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
     """
     Record wrapkit's sleeps instead of sleeping, on a fresh request budget.
 
@@ -22,17 +22,13 @@ def sleeps(
     to Istat's limit.
 
     Args:
-        request (pytest.FixtureRequest): The test, to spot the ``live`` mark.
-        monkeypatch (pytest.MonkeyPatch): Patches ``time.sleep`` in wrapkit.
+        wrapkit_fresh_throttles (None): Clears the shared throttle state.
+        wrapkit_sleeps (list[float]): wrapkit's recorded sleeps.
 
     Returns:
         list[float]: The sleeps requested, in seconds.
     """
-    slept: list[float] = []
-    if request.node.get_closest_marker("live") is None:
-        http._SHARED.clear()
-        monkeypatch.setattr("wrapkit.http.time.sleep", slept.append)
-    return slept
+    return wrapkit_sleeps
 
 
 @pytest.fixture

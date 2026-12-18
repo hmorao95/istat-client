@@ -268,12 +268,12 @@ def test_request_streams_decodes_and_never_caches() -> None:
     call = session.calls[0]
     assert call["url"] == f"{BASE_URL}/data/X/all"
     assert call["params"] == params
-    assert call["headers"] == {"Accept": "text/csv"}
+    assert call["headers"] == {"User-Agent": client.user_agent, "Accept": "text/csv"}
     assert call["stream"] is True
     assert call["timeout"] == (30.0, 300.0)
     assert first.closed
     assert "Città" in client._request("dataflow/IT1/all/latest")
-    assert session.calls[1]["headers"] is None
+    assert session.calls[1]["headers"] == {"User-Agent": client.user_agent}
     assert len(session.calls) == 2
 
 
@@ -417,8 +417,49 @@ def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
 def test_default_session() -> None:
     """The default client sends the package User-Agent and names itself."""
     client = Istat()
-    assert "istat-client" in str(client.session.headers["User-Agent"])
+    assert "istat-client/" in client.user_agent
     assert repr(client) == "Istat(timeout=300.0)"
+    assert repr(Istat(timeout=60.0, max_retries=3)) == "Istat(timeout=60.0)"
+
+
+def test_default_session_sends_the_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Requests through the client's own session carry its User-Agent."""
+    client = Istat()
+    session = FakeSession(FakeResponse(200, "ok"))
+    monkeypatch.setattr(client.session, "get", session.get)
+    assert client._request("data/X/Y", accept="x") == "ok"
+    assert session.calls[0]["headers"]["User-Agent"] == client.user_agent
+    assert "istat-client/" in client.user_agent
+
+
+def test_a_callers_session_keeps_its_user_agent() -> None:
+    """A session with a User-Agent of its own keeps it (force_user_agent off)."""
+    session = FakeSession(FakeResponse(200, "ok"))
+    session.headers["User-Agent"] = "my-app/1.0"
+    client = session_client(session)
+    assert client.session is cast("requests.Session", session)
+    assert client._request("data/X/Y", accept="x") == "ok"
+    assert session.calls[0]["headers"] == {"Accept": "x"}
+
+
+def test_a_session_can_be_replaced() -> None:
+    """Assigning a session sends through it from then on."""
+    client = Istat()
+    session = FakeSession(FakeResponse(200, "ok"))
+    client.session = cast("requests.Session", session)
+    assert client._request("data/X/Y", accept="x") == "ok"
+    assert len(session.calls) == 1
+
+
+def test_timeouts_and_retries_settings() -> None:
+    """A 30 s connect timeout next to the read timeout; max_retries applies."""
+    session = FakeSession(FakeResponse(200, "ok"))
+    client = session_client(session, timeout=60.0, max_retries=3)
+    assert client.connect_timeout == pytest.approx(30.0)
+    assert client._policy.max_retries == 3
+    assert client._policy.statuses == frozenset({502, 503, 504})
+    client._request("data/X/Y", accept="x")
+    assert session.calls[0]["timeout"] == (30.0, 60.0)
 
 
 def test_writers(client: Istat, tmp_path: Path) -> None:
