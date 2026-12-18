@@ -8,8 +8,8 @@ authors:
   - family-names: "Morão"
     given-names: "Hugo"
     email: "132693995+hmorao95@users.noreply.github.com"
-version: "0.1.0"
-date-released: "2026-12-11"
+version: "0.2.0"
+date-released: "2026-12-18"
 license: MIT
 repository-code: "https://github.com/hmorao95/istat-client"
 url: "https://github.com/hmorao95/istat-client"
