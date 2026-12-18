@@ -1,5 +1,5 @@
 """
-Shared fakes for the tests: an in-memory Istat service and streamed answers.
+This module holds shared fakes for the tests: an in-memory Istat service and streamed answers.
 
 The tests never touch the network: a small in-memory Istat service answers
 the client with structure messages and SDMX-CSV answers trimmed from the live
@@ -8,17 +8,17 @@ by monkeypatching :meth:`Istat._request` (the single HTTP choke point), or a
 fake ``requests.Session`` is put underneath it.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from pathlib import Path  # For the fixtures folder
+from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
-import requests
+import requests  # For the session type named in the cast
 
-from istat import Istat, IstatError
+from istat import Istat, IstatError  # For the client built on fakes and its error
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator  # For the body chunk iterator hint
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -30,15 +30,15 @@ DIMS = ["FREQ", "REF_AREA", "DATA_TYPE", "ADJUSTMENT", "SEX", "AGE", "EDITION"]
 
 
 def load(name: str) -> str:
-    """Read one fixture as text."""
+    """This function reads one fixture as text."""
     return (FIXTURES / name).read_text("utf-8")
 
 
 class FakeIstat:
-    """An in-memory stand-in for the Istat SDMX web service."""
+    """This class is an in-memory stand-in for the Istat SDMX web service."""
 
     def __init__(self) -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.data: dict[str, str] = {
             f"data/{REF}/{KEY}": "data_unemployment.csv",
             f"data/{REF}/{LAST2}": "data_last2.csv",
@@ -47,7 +47,7 @@ class FakeIstat:
         self.calls: list[tuple[str, dict[str, str], str | None]] = []
 
     def data_calls(self) -> list[tuple[str, dict[str, str], str | None]]:
-        """The data requests so far."""
+        """This method returns the data requests so far."""
         return [c for c in self.calls if c[0].startswith("data/")]
 
     def request(
@@ -58,7 +58,7 @@ class FakeIstat:
         accept: str | None = None,
         missing_ok: bool = False,
     ) -> str:
-        """Answer one request like the service would."""
+        """This method answers one request like the service would."""
         query = dict(params)
         self.calls.append((path, query, accept))
         if path == "dataflow/IT1/all/latest":
@@ -81,7 +81,7 @@ class FakeIstat:
 
 
 class FakeResponse:
-    """A minimal stand-in for a streamed :class:`requests.Response`."""
+    """This class is a minimal stand-in for a streamed :class:`requests.Response`."""
 
     def __init__(
         self,
@@ -91,7 +91,7 @@ class FakeResponse:
         *,
         fail: Exception | None = None,
     ) -> None:
-        """Set up the fake; ``fail`` is raised after the body is sent."""
+        """This method sets up the fake; ``fail`` is raised after the body is sent."""
         self.status_code = status
         self.content = text.encode("utf-8")
         self.reason = "Reason"
@@ -100,32 +100,32 @@ class FakeResponse:
         self.closed = False
 
     def iter_content(self, chunk_size: int) -> Iterator[bytes]:
-        """Yield the body in chunks, then fail if asked to."""
+        """This method yields the body in chunks, then fails if asked to."""
         for i in range(0, len(self.content), chunk_size):
             yield self.content[i : i + chunk_size]
         if self.fail is not None:
             raise self.fail
 
     def close(self) -> None:
-        """Record the close."""
+        """This method records the close."""
         self.closed = True
 
 
 class FakeSession:
-    """Answers GETs from a queue of responses and records the calls."""
+    """This class answers GETs from a queue of responses and records the calls."""
 
     def __init__(self, *responses: FakeResponse) -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.responses = list(responses)
         self.calls: list[dict[str, Any]] = []
         self.headers: dict[str, str] = {}
 
     def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        """Return the next queued response."""
+        """This method returns the next queued response."""
         self.calls.append({"url": url, **kwargs})
         return self.responses.pop(0)
 
 
 def session_client(session: FakeSession, **kwargs: Any) -> Istat:
-    """Build a client on a fake session (the throttle's sleeps are recorded)."""
+    """This function builds a client on a fake session (the throttle's sleeps are recorded)."""
     return Istat(session=cast("requests.Session", session), **kwargs)

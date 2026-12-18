@@ -1,27 +1,27 @@
-"""Tests for :mod:`istat.cli`: the Fire commands, main() and cli()."""
+"""This module tests :mod:`istat.cli`: the Fire commands, main() and cli()."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-import sys
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import logging  # For the istat logger's handlers
+import sys  # For patching argv and the standard streams
+from pathlib import Path  # For the tmp_path type hints
+from typing import TYPE_CHECKING, Any  # For checker-only imports and Any
 
-import fire
-import pandas as pd
-import pytest
+import fire  # For running commands through Fire
+import pandas as pd  # For reading and building frames
+import pytest  # For fixtures and raises checks
 
-from istat import Istat, parsing
-from istat import cli as cli_module
-from tests.fakes import FLOW, KEY, REF, FakeIstat, load
+from istat import Istat, parsing  # For the client type and Availability
+from istat import cli as cli_module  # For the CLI module under test
+from tests.fakes import FLOW, KEY, REF, FakeIstat, load  # For the fakes and fixtures
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator  # For the fixture's generator type hint
 
 
 @pytest.fixture(autouse=True)
 def _close_cli_log_handlers() -> Iterator[None]:
-    """Remove the handlers a CLI run attached, so no log file stays open."""
+    """This function removes the handlers a CLI run attached, so no log file stays open."""
     yield
     logger = logging.getLogger("istat")
     for handler in list(logger.handlers):
@@ -33,14 +33,14 @@ def _close_cli_log_handlers() -> Iterator[None]:
 
 @pytest.fixture
 def cli(client: Istat, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
-    """The CLI class, building the fake-backed client, run from ``tmp_path``."""
+    """This function returns the CLI class, building the fake-backed client, run from ``tmp_path``."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli_module, "Istat", lambda: client)
     return cli_module._Cli
 
 
 def test_cli_browsing(cli: Any) -> None:
-    """Dataflows, dimensions, codes, keys and availability."""
+    """This function checks the dataflows, dimensions, codes, keys and availability commands."""
     assert "Coltivazioni" in fire.Fire(cli, command=["dataflows"])
     assert "151_884" in fire.Fire(
         cli, command=["dataflows", "--search", "disoccupazione"]
@@ -65,7 +65,7 @@ def test_cli_browsing(cli: Any) -> None:
 
 
 def test_cli_availability_text_without_values() -> None:
-    """Missing fields print as dashes; long code lists are cut."""
+    """This function checks that missing fields print as dashes and long code lists are cut."""
     avail = parsing.Availability(
         flow="A,B", updated=None, observations=None, series=None, start=None,
         end=None, codes={"X": tuple(f"C{i}" for i in range(15))},
@@ -77,7 +77,7 @@ def test_cli_availability_text_without_values() -> None:
 
 
 def test_cli_last_updated_unknown(cli: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A dataflow without LAST_UPDATE prints 'unknown'."""
+    """This function checks that a dataflow without LAST_UPDATE prints 'unknown'."""
     text = load("dataflow_151_874.xml").replace('id="LAST_UPDATE"', 'id="OTHER"')
     monkeypatch.setattr(Istat, "_request", lambda *a, **k: text)
     monkeypatch.setattr(cli_module, "Istat", Istat)
@@ -85,7 +85,7 @@ def test_cli_last_updated_unknown(cli: Any, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_cli_data(cli: Any, tmp_path: Path, fake: FakeIstat) -> None:
-    """Data in each shape, printed or written."""
+    """This function checks the data command in each shape, printed or written."""
     text = fire.Fire(cli, command=["data", FLOW, KEY, "--start", "2026-09"])
     assert "obs_value" in text
     assert "note_ds" not in text  # only the main columns are printed
@@ -109,7 +109,7 @@ def test_cli_data(cli: Any, tmp_path: Path, fake: FakeIstat) -> None:
 
 
 def test_cli_update_csv(cli: Any, fake: FakeIstat) -> None:
-    """update-csv creates, then reports nothing new."""
+    """This function checks that update-csv creates the file, then reports nothing new."""
     command = ["update-csv", "u.csv", FLOW, KEY, "--start", "2026-08", "--tidy"]
     assert fire.Fire(cli, command=command) == (
         f"Wrote 48 new/revised rows -> {Path('outputs') / 'u.csv'}"
@@ -120,13 +120,13 @@ def test_cli_update_csv(cli: Any, fake: FakeIstat) -> None:
 
 
 def test_cli_writes_dataflows(cli: Any, tmp_path: Path) -> None:
-    """--out writes the listing."""
+    """This function checks that --out writes the listing."""
     fire.Fire(cli, command=["dataflows", "--out", "flows.csv"])
     assert len(pd.read_csv(tmp_path / "outputs" / "flows.csv")) == 6
 
 
 def test_dims_parsing() -> None:
-    """The --dims argument."""
+    """This function checks the parsing of the --dims argument."""
     assert cli_module._dims(None) is None
     assert cli_module._dims("SEX=1+2; age = Y15-74;;") == {
         "SEX": "1+2",
@@ -139,7 +139,7 @@ def test_dims_parsing() -> None:
 def test_main_turns_errors_into_exit_code(
     cli: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An expected error prints one line and exits 1."""
+    """This function checks that an expected error prints one line and exits 1."""
     with pytest.raises(SystemExit) as excinfo:
         cli_module.main(["data", FLOW, KEY, "--start", "June"])
     assert excinfo.value.code == 1
@@ -147,7 +147,7 @@ def test_main_turns_errors_into_exit_code(
 
 
 def test_main_runs_and_logs_to_file(cli: Any, tmp_path: Path) -> None:
-    """The log file collects the fetch summary; main returns None."""
+    """This function checks that the log file collects the fetch summary; main returns None."""
     command = ["data", FLOW, KEY, "--log-file", "run.log", "--log-level", "info"]
     cli_module.main(command)
     log = (tmp_path / "outputs" / "run.log").read_text("utf-8")
@@ -157,17 +157,17 @@ def test_main_runs_and_logs_to_file(cli: Any, tmp_path: Path) -> None:
 def test_console_script_returns_none(
     cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The console-script target prints once and returns None (exit 0)."""
+    """This function checks that the console-script target prints once and returns None (exit 0)."""
     monkeypatch.setattr(sys, "argv", ["istat", "build-key", FLOW, "--dims", "sex=9"])
     cli_module.cli()
     assert capsys.readouterr().out.strip() == "....9.."
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Redirected streams are switched to UTF-8; a console is left alone."""
+    """This function checks that redirected streams are switched to UTF-8; a console is left alone."""
 
     class Stream:
-        """A stand-in for a text stream."""
+        """This class is a stand-in for a text stream."""
 
         def __init__(self, *, tty: bool) -> None:
             self.tty = tty
@@ -189,7 +189,7 @@ def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_main_columns() -> None:
-    """The printed columns of the long shape."""
+    """This function checks the printed columns of the long shape."""
     frame = pd.DataFrame(
         columns=["key", "sex", "time_period", "date", "obs_value", "unit_meas"]
     )

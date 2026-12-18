@@ -1,23 +1,23 @@
-"""Tests for :mod:`istat.incremental` and the client's incremental updates."""
+"""This module tests :mod:`istat.incremental` and the client's incremental updates."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast  # For checker-only imports and casts
 
-import pandas as pd
-import pytest
+import pandas as pd  # For reading the stored CSV
+import pytest  # For raises and approx checks
 
-from istat import incremental
-from tests.fakes import FLOW, KEY, LAST2, FakeIstat
+from istat import incremental  # For the helpers under test
+from tests.fakes import FLOW, KEY, LAST2, FakeIstat  # For the fakes and test keys
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the tmp_path type hints
 
-    from istat import Istat
+    from istat import Istat  # For the client type hints
 
 
 def test_new_observations(client: Istat, fake: FakeIstat, tmp_path: Path) -> None:
-    """Only new and revised rows come back."""
+    """This function checks that only new and revised rows come back."""
     prior = client.data(FLOW, LAST2)
     assert client.new_observations(prior, FLOW, LAST2).empty
     fake.revised = True
@@ -37,7 +37,7 @@ def test_new_observations(client: Istat, fake: FakeIstat, tmp_path: Path) -> Non
 
 
 def test_update_csv_lookback(client: Istat, fake: FakeIstat, tmp_path: Path) -> None:
-    """Create, then re-fetch a look-back window and upsert."""
+    """This function checks that update_csv creates the file, then re-fetches a look-back window and upserts."""
     path = tmp_path / "unemployment.csv"
     first = client.update_csv(path, FLOW, KEY, start="2026-08")
     assert len(first) == 48
@@ -56,7 +56,7 @@ def test_update_csv_lookback(client: Istat, fake: FakeIstat, tmp_path: Path) -> 
 
 
 def test_update_csv_tidy_and_errors(client: Istat, tmp_path: Path) -> None:
-    """Tidy extracts; shape mismatches; empty answers; bad look-backs."""
+    """This function checks tidy extracts, shape mismatches, empty answers and bad look-backs."""
     path = tmp_path / "tidy.csv"
     assert len(client.update_csv(path, FLOW, KEY, tidy=True)) == 48
     assert client.update_csv(path, FLOW, KEY, tidy=True).empty
@@ -75,7 +75,7 @@ def test_update_csv_tidy_and_errors(client: Istat, tmp_path: Path) -> None:
 
 
 def test_lookback_start_without_dates(tmp_path: Path) -> None:
-    """A stored file without dates gives no start."""
+    """This function checks that a stored file without dates gives no start."""
     path = tmp_path / "x.csv"
     path.write_text("date,ref_area,value,unit\n,IT,1,PC\n", "utf-8")
     assert incremental._lookback_start(path, 10, tidy=True) is None

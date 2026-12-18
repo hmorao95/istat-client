@@ -1,5 +1,5 @@
 """
-Client and helpers for the Istat SDMX web service (IstatData).
+This module provides the client and helpers for the Istat SDMX web service (IstatData).
 
 Istat, the Italian National Institute of Statistics, publishes its
 statistics (prices, labour, national accounts, population, agriculture,
@@ -49,62 +49,71 @@ Command line:
     istat data 151_874 M.IT.UNEM_R.Y.9.Y15-74. --last-n 3 --tidy
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from collections.abc import Mapping  # Keys and code lists.
-from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload, override
+from collections.abc import Mapping  # For key and code-list arguments
+from pathlib import Path  # For cross-platform output paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For untyped key values
+    Literal,  # For the as_polars overloads
+    overload,  # For the pandas and polars return types of data()
+    override,  # For the BaseClient hooks this client overrides
+)
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For the data frames returned throughout
 
 # Shared plumbing of the wrappers (HTTP client, logging, frames, SDMX).
-from wrapkit import sdmx
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+from wrapkit import sdmx  # For SDMX parsing and structures
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For the polars output
+from wrapkit.http import RateLimit, RetryPolicy  # For the request limit and retry rules
+from wrapkit.incremental import (
+    read_existing,  # For reading the stored extract
+    select_new,  # For picking the new and revised rows
+)
+from wrapkit.io import write_frame  # For the file writers
+from wrapkit.log import package_logger  # For the package logger
 
-from istat.exceptions import BotChallengeError, IstatError
-from istat.frames import _to_tidy, _with_labels
+from istat.exceptions import BotChallengeError, IstatError  # For the errors it raises
+from istat.frames import _to_tidy, _with_labels  # For tidy frames and label columns
 from istat.incremental import (
-    _LOOKBACK_DAYS,
-    _apply_update,
-    _checked,
-    _key_value,
-    _lookback_start,
-    _no_wide,
-    _numeric,
+    _LOOKBACK_DAYS,  # For update_csv's default look-back
+    _apply_update,  # For merging fetched rows into the CSV
+    _checked,  # For checking a stored extract's shape
+    _key_value,  # For the key and compared columns
+    _lookback_start,  # For where a look-back re-fetch starts
+    _no_wide,  # For refusing the wide shape in updates
+    _numeric,  # For the value columns read as numbers
 )
 from istat.parsing import (
-    _SOURCE,
-    AGENCY,
-    _check_codes,
-    _count,
-    _find_dimension,
-    _flow,
-    _flow_ref,
-    _key,
-    _last_update,
-    _parse_dataflows,
-    _parse_structure,
-    _xml,
-    build_key,
-    parse_period,
+    _SOURCE,  # For the source name in parse errors
+    AGENCY,  # For the agency in the dataflow list path
+    _check_codes,  # For checking key codes against the codes with data
+    _count,  # For checking first_n and last_n
+    _find_dimension,  # For finding a dimension by id
+    _flow,  # For parsing dataflow references
+    _flow_ref,  # For the reference string in query paths
+    _key,  # For normalising key strings
+    _last_update,  # For reading the LAST_UPDATE annotation
+    _parse_dataflows,  # For reading the dataflow list
+    _parse_structure,  # For reading structure messages
+    _xml,  # For parsing SDMX-ML messages
+    build_key,  # For building keys from dimension values
+    parse_period,  # For comparing the start and end bounds
 )
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    import datetime as dt
-    from collections.abc import Sequence
+    import datetime as dt  # For the date bound type hints
+    from collections.abc import Sequence  # For the query parameter type hints
 
-    import polars as pl
-    import requests
-    from wrapkit.io import FrameFormat
+    import polars as pl  # For the polars return type hints
+    import requests  # For the response and session type hints
+    from wrapkit.io import FrameFormat  # For the writer format type hint
 
     from istat.parsing import (
-        KeySpec,
+        KeySpec,  # For the key argument type hints
     )
 
 __all__ = ["BASE_URL", "RATE_LIMIT", "Istat"]
@@ -173,7 +182,7 @@ _log = package_logger(_PACKAGE)
 # --------------------------------------------------------------------------- #
 def _read(resp: requests.Response, end: bytes | None) -> bytes:
     """
-    Read a streamed answer's body.
+    This function reads a streamed answer's body.
 
     Istat sometimes sends a whole structure message and then leaves the
     connection open without ending the chunked body, so reading to the end
@@ -203,7 +212,7 @@ def _read(resp: requests.Response, end: bytes | None) -> bytes:
 
 def _is_challenge(resp: requests.Response, body: bytes) -> bool:
     """
-    Tell whether an answer is a bot challenge or a block page.
+    This function tells whether an answer is a bot challenge or a block page.
 
     Args:
         resp (requests.Response): The answer.
@@ -223,7 +232,7 @@ def _is_challenge(resp: requests.Response, body: bytes) -> bool:
 
 def _error_text(resp: requests.Response, body: bytes) -> str:
     """
-    Extract a short error message from an Istat error answer.
+    This function extracts a short error message from an Istat error answer.
 
     The service answers errors in plain text (``NoRecordsFound``, ``Not
     enough key values in query, expecting 7 got 3``).
@@ -240,7 +249,7 @@ def _error_text(resp: requests.Response, body: bytes) -> str:
 
 
 class _NoRecordsError(Exception):
-    """A 404 ``NoRecordsFound``: the query matched nothing (internal)."""
+    """This class marks a 404 ``NoRecordsFound``: the query matched nothing (internal)."""
 
 
 # --------------------------------------------------------------------------- #
@@ -248,7 +257,7 @@ class _NoRecordsError(Exception):
 # --------------------------------------------------------------------------- #
 class Istat(BaseClient):
     """
-    Client for the Istat SDMX web service (IstatData).
+    This class is the client for the Istat SDMX web service (IstatData).
 
     One instance lists dataflows, describes their dimensions and codes, builds
     series keys and pulls data into typed DataFrames. Network access and
@@ -296,7 +305,7 @@ class Istat(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Initialise the client; performs no network access.
+        This method initialises the client; performs no network access.
 
         Args:
             timeout (float): Seconds to wait for an answer to start or go on.
@@ -320,7 +329,7 @@ class Istat(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Return what ``repr`` shows: the timeout.
+        This method returns what ``repr`` shows: the timeout.
 
         Returns:
             dict[str, object]: ``timeout``, so ``repr`` reads
@@ -334,7 +343,7 @@ class Istat(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Turn a bot challenge or an error answer into a short error.
+        This method turns a bot challenge or an error answer into a short error.
 
         Runs on the answer :meth:`_request` gets (after any retries). The
         body of a successful answer is left for :meth:`_request` to read; an
@@ -387,7 +396,7 @@ class Istat(BaseClient):
         missing_ok: bool = False,
     ) -> str:
         """
-        Perform one GET below :data:`BASE_URL` and return the body as text.
+        This method performs one GET below :data:`BASE_URL` and returns the body as text.
 
         Waits its turn under :data:`RATE_LIMIT`, calls the service (retrying
         502/503/504 answers and dropped connections), turns an HTTP error into
@@ -432,7 +441,7 @@ class Istat(BaseClient):
     # ------------------------------------------------------------------ #
     def dataflows(self, search: str | None = None) -> pd.DataFrame:
         """
-        List the dataflows of IstatData.
+        This method lists the dataflows of IstatData.
 
         The list (about 5,000 dataflows, a 2.3 MB answer that takes about a
         minute) is fetched once per client.
@@ -460,7 +469,7 @@ class Istat(BaseClient):
 
     def _structure(self, flow: str | sdmx.FlowRef, key: str = "all") -> sdmx.Structure:
         """
-        Fetch (once per client) a dataflow's structure, cut to what has data.
+        This method fetches (once per client) a dataflow's structure, cut to what has data.
 
         One ``availableconstraint`` request brings the data structure, the
         concept names, the dimensions' code lists (only the codes with data,
@@ -487,7 +496,7 @@ class Istat(BaseClient):
 
     def dimensions(self, flow: str) -> pd.DataFrame:
         """
-        Describe a dataflow's key: its dimensions in order.
+        This method describes a dataflow's key: its dimensions in order.
 
         Args:
             flow (str): The dataflow, ``151_874`` or ``IT1,151_874``.
@@ -520,7 +529,7 @@ class Istat(BaseClient):
         key: str | None = None,
     ) -> pd.DataFrame:
         """
-        List the codes of a dimension that have data.
+        This method lists the codes of a dimension that have data.
 
         Istat's code lists are shared and can be huge (every Italian
         municipality); the service cuts them to the codes with data in this
@@ -555,7 +564,7 @@ class Istat(BaseClient):
 
     def build_key(self, flow: str, values: Mapping[str, Any] | None = None) -> str:
         """
-        Build a series key for a dataflow from dimension values.
+        This method builds a series key for a dataflow from dimension values.
 
         Reads the dimension order from the dataflow's structure (one request,
         then remembered) and checks every code against the codes with data;
@@ -580,7 +589,7 @@ class Istat(BaseClient):
     # ------------------------------------------------------------------ #
     def availability(self, flow: str, key: str | None = None) -> sdmx.Availability:
         """
-        Ask what a dataflow (or a partial key of it) holds.
+        This method asks what a dataflow (or a partial key of it) holds.
 
         This is the structure request (remembered per client): the codes
         with data per dimension, the first and last period, the observation
@@ -606,7 +615,7 @@ class Istat(BaseClient):
 
     def last_updated(self, flow: str) -> pd.Timestamp | None:
         """
-        Return when a dataflow's data last changed.
+        This method returns when a dataflow's data last changed.
 
         One small request (the dataflow alone, a few kilobytes), never
         remembered: compare it with the time of your last download and skip
@@ -630,7 +639,7 @@ class Istat(BaseClient):
     # ------------------------------------------------------------------ #
     def _target(self, flow: str, key: KeySpec) -> tuple[sdmx.FlowRef, str]:
         """
-        Resolve a dataflow and a key argument.
+        This method resolves a dataflow and a key argument.
 
         The structure is fetched only for a mapping of dimension values.
 
@@ -658,7 +667,7 @@ class Istat(BaseClient):
         labels: bool = False,
     ) -> pd.DataFrame:
         """
-        Run one data query and return the typed long frame.
+        This method runs one data query and returns the typed long frame.
 
         Args:
             flow (str): The dataflow.
@@ -751,7 +760,7 @@ class Istat(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch data of a dataflow into a DataFrame.
+        This method fetches data of a dataflow into a DataFrame.
 
         The default (long) frame has one row per series and observation:
         ``key`` (the dimension codes joined by dots,
@@ -821,7 +830,7 @@ class Istat(BaseClient):
         self, flow: str, key: KeySpec, kwargs: Mapping[str, Any]
     ) -> pd.DataFrame:
         """
-        Run :meth:`data` for a pandas result, ignoring ``as_polars``.
+        This method runs :meth:`data` for a pandas result, ignoring ``as_polars``.
 
         Args:
             flow (str): The dataflow.
@@ -846,7 +855,7 @@ class Istat(BaseClient):
         kwargs: Mapping[str, Any],
     ) -> Path:
         """
-        Fetch with :meth:`data` and write the result.
+        This method fetches with :meth:`data` and writes the result.
 
         Args:
             path (str | Path): Destination.
@@ -867,7 +876,7 @@ class Istat(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write a CSV.
+        This method fetches with :meth:`data` and writes a CSV.
 
         Args:
             path (str | Path): Destination ``.csv`` path.
@@ -884,7 +893,7 @@ class Istat(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write an Excel workbook (sheet ``data``).
+        This method fetches with :meth:`data` and writes an Excel workbook (sheet ``data``).
 
         Args:
             path (str | Path): Destination ``.xlsx`` path.
@@ -901,7 +910,7 @@ class Istat(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write a Parquet file.
+        This method fetches with :meth:`data` and writes a Parquet file.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -918,7 +927,7 @@ class Istat(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write JSON records (ISO dates).
+        This method fetches with :meth:`data` and writes JSON records (ISO dates).
 
         Args:
             path (str | Path): Destination ``.json`` path.
@@ -944,7 +953,7 @@ class Istat(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the observations missing from an already-extracted set.
+        This method fetches only the observations missing from an already-extracted set.
 
         The file-free building block behind :meth:`update_csv`: it fetches with
         :meth:`data` and returns the rows whose key (series key and date; in
@@ -994,7 +1003,7 @@ class Istat(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV with new and revised observations.
+        This method incrementally updates a CSV with new and revised observations.
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the

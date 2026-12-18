@@ -1,22 +1,22 @@
 """
-Reshaping the typed long frame: dimension labels and the tidy shape.
+This module reshapes the typed long frame: dimension labels and the tidy shape.
 
 Pure helpers, no HTTP. Istat's ``format=csvfilewithlabels`` answers with a
 header and no rows, so labels are joined from the structure's code lists; the
 tidy shape uses Istat's unit attribute ``UNIT_MEAS``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-from wrapkit import sdmx
+from wrapkit import sdmx  # For the shared SDMX column names and structures
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    from collections.abc import Sequence
+    from collections.abc import Sequence  # For the dimension list type hint
 
-    import pandas as pd
+    import pandas as pd  # For the frame type hints
 
 # The columns of the long frame used here.
 _KEY = sdmx.KEY
@@ -36,7 +36,7 @@ def _with_labels(
     frame: pd.DataFrame, dims: Sequence[str], spec: sdmx.Structure
 ) -> pd.DataFrame:
     """
-    Add each dimension's labels after its code column.
+    This function adds each dimension's labels after its code column.
 
     Istat's ``format=csvfilewithlabels`` answers with a header and no rows,
     so the labels come from the structure's code lists instead.
@@ -66,7 +66,7 @@ def _with_labels(
 
 def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Reshape a long frame to the tidy shape, with Istat's unit attribute.
+    This function reshapes a long frame to the tidy shape, with Istat's unit attribute.
 
     Args:
         frame (pd.DataFrame): The typed long frame.

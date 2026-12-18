@@ -1,16 +1,16 @@
-"""Live smoke test against the real Istat API (opt in with ``-m live``)."""
+"""This module holds a live smoke test against the real Istat API (opt in with ``-m live``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For the live marker
 
-from istat import Istat
-from tests.fakes import FLOW
+from istat import Istat  # For the live client
+from tests.fakes import FLOW  # For the dataflow to fetch
 
 
 @pytest.mark.live
 def test_live_unemployment_rate() -> None:
-    """Live: last update, then the last two months of one series (2 requests)."""
+    """This function checks the live service: last update, then the last two months of one series (2 requests)."""
     client = Istat()
     stamp = client.last_updated(FLOW)
     assert stamp is not None

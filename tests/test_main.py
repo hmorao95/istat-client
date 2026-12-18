@@ -1,17 +1,17 @@
-"""Tests for :mod:`istat.__main__` (``python -m istat``)."""
+"""This module tests :mod:`istat.__main__` (``python -m istat``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import runpy
-import sys
+import runpy  # For running ``python -m istat``
+import sys  # For patching argv
 
-import pytest
+import pytest  # For the fixture type hints and raises checks
 
 
 def test_python_m_runs_the_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``python -m istat`` runs the same CLI as the console script."""
+    """This function checks that ``python -m istat`` runs the same CLI as the console script."""
     monkeypatch.setattr(sys, "argv", ["istat", "--help"])
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_module("istat", run_name="__main__")
