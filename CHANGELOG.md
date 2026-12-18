@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
+- `Istat` is built on wrapkit's `BaseClient`, which now provides the session
+  handling, the User-Agent, the timeouts (30 seconds to connect, then
+  `timeout` for the answer), the retries of 502/503/504 answers and dropped
+  connections, and the throttle at `RATE_LIMIT`. The constructor, methods,
+  return values, exceptions and their messages, log lines, `repr` and the
+  CLI are unchanged. Small differences:
+  - the client gains `user_agent`, `connect_timeout` and `retries`
+    attributes, and `session` is a property: assigning a session makes the
+    client send through it, as before;
+  - the User-Agent carries the installed distribution's version
+    (`istat-client/0.1.0`; it said `0.1`) and is sent with each request
+    rather than set on the session's headers, so a caller's session that
+    has no User-Agent of its own, or only `requests`' default one, now sends
+    the client's (a session with its own User-Agent keeps it);
+  - a transport error (`requests.ConnectionError`, ...) raised while
+    sending is re-raised as the same type without the original chained to
+    it; one raised while reading the body is unchanged.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`

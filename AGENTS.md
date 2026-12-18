@@ -39,7 +39,8 @@ Layout:
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 a PyPI dependency (`wrapkit>=0.8,<0.9`): the package logger and CLI log
-handlers; retries, the throttle and the User-Agent; the tidy frame and
+handlers; the HTTP client base class (`wrapkit.client.BaseClient`: the
+session, User-Agent, timeouts, retries and throttle); the tidy frame and
 polars conversion; the incremental helpers; the file writer, the Fire
 helpers and the `main()` runner; and **all SDMX parsing** (`wrapkit.sdmx`:
 flow references, keys, periods, structure and availability, SDMX-CSV,
@@ -194,11 +195,17 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 - **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
   `EM`). Service errors are `IstatError` (a `RuntimeError`).
-- **HTTP**: every request goes through the single `Istat._request` choke
-  point. It handles the throttle, retries, streaming, decoding, "no records"
-  (`missing_ok`), bot challenges and error messages. Tests mock that method
-  (or put a fake session underneath); never hit the network in the default
-  test run.
+- **HTTP**: `Istat` subclasses wrapkit's `BaseClient`, which owns the
+  session, the User-Agent, the timeouts (30 s to connect,
+  `default_connect_timeout`; `timeout` for the answer), the retries
+  (`retry_policy`: 502/503/504 and dropped connections) and the throttle
+  (`rate_limit`, `throttle_key`), all declared as class attributes. Every
+  request goes through the single `Istat._request` choke point, which sends
+  it with `BaseClient._send` (streamed), turns a 404 `NoRecordsFound` into
+  `""` when `missing_ok`, and reads and decodes the body. The `_check` hook
+  raises for bot challenges and error answers with Istat's messages. Tests
+  mock `_request` (or put a fake session underneath); never hit the network
+  in the default test run.
 - **XML**: parsed with the standard library through `wrapkit.sdmx.parse_xml`,
   whose docstring explains why that is safe.
 - **No caching**: never store API answers on disk; do not add a response
@@ -250,7 +257,8 @@ them. Write for that person.
   `Istat._request` (the `client` fixture in `tests/conftest.py`), or pass a `FakeSession` of
   streamed `FakeResponse`s.
 - `tests/conftest.py` records wrapkit's sleeps and clears the shared throttle
-  state, so the 15 s spacing costs nothing in tests.
+  state with `wrapkit.testing`'s fixtures (`wrapkit_sleeps`,
+  `wrapkit_fresh_throttles`), so the 15 s spacing costs nothing in tests.
 - New fixtures: keep them small, credit Istat and list them in
   `tests/fixtures/NOTICE.md`, saying whether they were trimmed or adapted.
 - CLI tests drive fire directly: `fire.Fire(istat.cli._Cli, command=[...])`, with

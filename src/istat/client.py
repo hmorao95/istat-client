@@ -53,24 +53,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping  # Keys and code lists.
 from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd  # The tabular data type returned throughout.
-import requests  # HTTP client for the Istat web service.
 
-# Shared plumbing of the wrappers (logging, retries, frames, SDMX).
+# Shared plumbing of the wrappers (HTTP client, logging, frames, SDMX).
 from wrapkit import sdmx
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import (
-    RateLimit,
-    RetryPolicy,
-    Throttle,
-    get_with_retries,
-    user_agent,
-)
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new
 from wrapkit.io import write_frame
-from wrapkit.log import loggable, package_logger
+from wrapkit.log import package_logger
 
 from istat.exceptions import BotChallengeError, IstatError
 from istat.frames import _to_tidy, _with_labels
@@ -106,6 +100,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import polars as pl
+    import requests
     from wrapkit.io import FrameFormat
 
     from istat.parsing import (
@@ -142,10 +137,12 @@ RATE_LIMIT = RateLimit(
 # Throttle key: every client in the process shares one request budget.
 _THROTTLE_KEY = "esploradati.istat.it"
 
-# Browser-like User-Agent naming this project.
-_USER_AGENT = user_agent(
-    "istat-client", "0.1", "https://github.com/hmorao95/istat-client"
-)
+# A 429 or a block is not healed by retrying; a 500 from a heavy query is not
+# either, and each retry spends one of the 5 queries a minute.
+_RETRY_POLICY = RetryPolicy(statuses=frozenset({502, 503, 504}))
+
+# Seconds allowed to connect; ``timeout`` bounds the wait for the answer.
+_CONNECT_TIMEOUT = 30.0
 
 # SDMX-CSV 1.0, asked for by content negotiation: Istat answers
 # format=csvfilewithlabels with a header and no rows (seen 2026-12-11).
@@ -162,6 +159,9 @@ _CHUNK = 1 << 16
 
 # Statuses a bot challenge or an address block may come with.
 _BLOCK_STATUSES = frozenset({403, 429, 503})
+
+# The first HTTP status that is an error.
+_FIRST_ERROR = 400
 
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI) attaches a handler.
@@ -239,10 +239,14 @@ def _error_text(resp: requests.Response, body: bytes) -> str:
     return text[:300] or resp.reason or "no details"
 
 
+class _NoRecordsError(Exception):
+    """A 404 ``NoRecordsFound``: the query matched nothing (internal)."""
+
+
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
-class Istat:
+class Istat(BaseClient):
     """
     Client for the Istat SDMX web service (IstatData).
 
@@ -255,9 +259,13 @@ class Istat:
     sends more for one to two days. The client counts every request,
     structure queries included, and sends at most one every 15 seconds.
 
+    The session, User-Agent, timeouts, throttle and retries come from
+    :class:`wrapkit.client.BaseClient`.
+
     Args:
         timeout (float): Seconds to wait for the service to start or continue
             an answer. Istat is slow: the dataflow list takes about a minute.
+            Connecting is allowed 30 seconds.
         requests_per_second (float | None): Rate of network requests.
             ``None`` or ``0`` means :data:`RATE_LIMIT`, one every 15 s; a
             slower rate is allowed, a faster one raises
@@ -268,6 +276,17 @@ class Istat:
             waits its turn under the limit). A 429 is never retried.
         session (requests.Session | None): Optional pre-configured session.
     """
+
+    distribution = _DIST
+    project_url = "https://github.com/hmorao95/istat-client"
+    default_base_url = BASE_URL
+    default_timeout = 300.0
+    default_connect_timeout = _CONNECT_TIMEOUT
+    rate_limit = RATE_LIMIT
+    throttle_key = _THROTTLE_KEY
+    retry_policy = _RETRY_POLICY
+    logger = _log
+    error_class = IstatError
 
     def __init__(
         self,
@@ -287,36 +306,78 @@ class Istat:
             max_retries (int): Retries for 502/503/504 and transport errors.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        self.timeout = timeout
-        # A 429 or a block is not healed by retrying; a 500 from a heavy query
-        # is not either, and each retry spends one of the 5 queries a minute.
-        self._policy = RetryPolicy(
-            max_retries=max_retries, statuses=frozenset({502, 503, 504})
-        )
-        if session is None:
-            session = requests.Session()
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
-        self._throttle = Throttle(
-            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
+        super().__init__(
+            timeout=timeout,
+            requests_per_second=requests_per_second,
+            max_retries=max_retries,
+            session=session,
         )
         # Per-client, in-memory memos of the dataflow list and structure
         # messages (reference metadata); nothing is written to disk.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[tuple[str, str], sdmx.Structure] = {}
 
-    def __repr__(self) -> str:
+    @override
+    def _repr_fields(self) -> dict[str, object]:
         """
-        Describe the client.
+        Return what ``repr`` shows: the timeout.
 
         Returns:
-            str: ``Istat(timeout=...)``.
+            dict[str, object]: ``timeout``, so ``repr`` reads
+            ``Istat(timeout=...)``.
         """
-        return f"Istat(timeout={self.timeout!r})"
+        return {"timeout": self.timeout}
 
     # ------------------------------------------------------------------ #
     # HTTP
     # ------------------------------------------------------------------ #
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Turn a bot challenge or an error answer into a short error.
+
+        Runs on the answer :meth:`_request` gets (after any retries). The
+        body of a successful answer is left for :meth:`_request` to read; an
+        error answer is read here (see :func:`_read`), which closes it.
+
+        Args:
+            resp (requests.Response): A streamed answer.
+            label (str): The request's path.
+
+        Raises:
+            BotChallengeError: If the answer is a bot challenge or block page.
+            IstatError: If the service answers with an HTTP error.
+            _NoRecordsError: For a 404 ``NoRecordsFound``, which
+                :meth:`_request` turns into an empty answer or an
+                :class:`IstatError`.
+        """
+        ok = resp.status_code < _FIRST_ERROR
+        body = b"" if ok else _read(resp, None)
+        if _is_challenge(resp, body):
+            resp.close()
+            msg = (
+                f"Istat answered {label} with a bot challenge or block page "
+                f"(HTTP {resp.status_code}). This client does not try to pass "
+                "it. Istat blocks an address that sends more than 5 queries a "
+                "minute for one to two days; try later, or download the data "
+                "from https://esploradati.istat.it/databrowser/."
+            )
+            raise BotChallengeError(msg)
+        if ok:
+            return
+        detail = _error_text(resp, body)
+        msg = f"Istat API error (HTTP {resp.status_code}) for {label}: {detail}"
+        not_found = resp.status_code == 404  # ruff: ignore[magic-value-comparison] - HTTP 404
+        if not_found and detail.startswith(_NO_RECORDS):
+            raise _NoRecordsError(msg)
+        if resp.status_code in {403, 429}:
+            msg += (
+                ". Istat allows 5 queries a minute per address and blocks "
+                "an address that sends more for one to two days; wait "
+                "before trying again."
+            )
+        raise IstatError(msg)
+
     def _request(
         self,
         path: str,
@@ -329,9 +390,9 @@ class Istat:
         Perform one GET below :data:`BASE_URL` and return the body as text.
 
         Waits its turn under :data:`RATE_LIMIT`, calls the service (retrying
-        502/503/504 answers and dropped connections), reads the body (see
-        :func:`_read`) and turns an HTTP error into a short message. Nothing
-        is stored on disk.
+        502/503/504 answers and dropped connections), turns an HTTP error into
+        a short message (:meth:`_check`) and reads the body (see
+        :func:`_read`). Nothing is stored on disk.
 
         Args:
             path (str): Path below the base URL, e.g. ``"dataflow/IT1/all"``.
@@ -345,48 +406,25 @@ class Istat:
             str: The body.
 
         Raises:
-            BotChallengeError: If the answer is a bot challenge or block page.
-            IstatError: If the service answers with an HTTP error.
+            IstatError: If the service says no data matched and
+                ``missing_ok`` is false; other errors come from
+                :meth:`_check`.
         """
-        url = f"{BASE_URL}/{path}"
-        _log.debug("GET %s %s", path, loggable(params, ()))
-        resp = get_with_retries(
-            self.session,
-            url,
-            policy=self._policy,
-            throttle=self._throttle,
-            logger=_log,
-            label=path,
-            params=list(params),
-            headers={"Accept": accept} if accept else None,
-            timeout=(30.0, self.timeout),
-            stream=True,
-        )
-        ok = resp.status_code < 400  # ruff: ignore[magic-value-comparison] - HTTP error statuses
-        body = _read(resp, _STRUCTURE_END if ok and accept is None else None)
-        if _is_challenge(resp, body):
-            msg = (
-                f"Istat answered {path} with a bot challenge or block page "
-                f"(HTTP {resp.status_code}). This client does not try to pass "
-                "it. Istat blocks an address that sends more than 5 queries a "
-                "minute for one to two days; try later, or download the data "
-                "from https://esploradati.istat.it/databrowser/."
+        try:
+            resp = self._send(
+                "GET",
+                path,
+                params=list(params),
+                headers={"Accept": accept} if accept else None,
+                label=path,
+                stream=True,
             )
-            raise BotChallengeError(msg)
-        if not ok:
-            detail = _error_text(resp, body)
-            not_found = resp.status_code == 404  # ruff: ignore[magic-value-comparison] - HTTP 404
-            if missing_ok and not_found and detail.startswith(_NO_RECORDS):
+        except _NoRecordsError as exc:
+            if missing_ok:
                 _log.debug("No records for %s", path)
                 return ""
-            msg = f"Istat API error (HTTP {resp.status_code}) for {path}: {detail}"
-            if resp.status_code in {403, 429}:
-                msg += (
-                    ". Istat allows 5 queries a minute per address and blocks "
-                    "an address that sends more for one to two days; wait "
-                    "before trying again."
-                )
-            raise IstatError(msg)
+            raise IstatError(str(exc)) from None
+        body = _read(resp, _STRUCTURE_END if accept is None else None)
         return body.decode("utf-8-sig", errors="replace")
 
     # ------------------------------------------------------------------ #
