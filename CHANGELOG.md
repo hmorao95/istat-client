@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `Istat` is built on wrapkit's `BaseClient`, which now provides the session
   handling, the User-Agent, the timeouts (30 seconds to connect, then
