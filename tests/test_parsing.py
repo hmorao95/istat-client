@@ -1,16 +1,21 @@
-"""Tests for :mod:`istat.parsing`: references, keys and structure messages."""
+"""This module tests :mod:`istat.parsing`: references, keys and structure messages."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected timestamps
+import pytest  # For raises checks
 
-from istat import IstatError, build_key, parse_period, parsing
-from tests.fakes import DIMS, FLOW, REF, load
+from istat import (
+    IstatError,  # For the error checks
+    build_key,  # For the key builder under test
+    parse_period,  # For the period parser under test
+    parsing,  # For the private parsers under test
+)
+from tests.fakes import DIMS, FLOW, REF, load  # For the test dataflow and fixtures
 
 
 def test_parse_period_is_wrapkits() -> None:
-    """Period labels come from wrapkit.sdmx."""
+    """This function checks that period labels come from wrapkit.sdmx."""
     assert parse_period("2026-10") == pd.Timestamp("2026-10-01")
     assert parse_period("2025-Q3") == pd.Timestamp("2025-07-01")
     with pytest.raises(ValueError, match="Cannot parse period"):
@@ -18,7 +23,7 @@ def test_parse_period_is_wrapkits() -> None:
 
 
 def test_flow_references() -> None:
-    """A bare id belongs to IT1; a version is kept when pinned."""
+    """This function checks that a bare id belongs to IT1; a version is kept when pinned."""
     assert parsing._flow(FLOW) == ("IT1", FLOW, None)
     assert parsing._flow_ref(parsing._flow(FLOW)) == REF
     assert parsing._flow_ref(parsing._flow("IT1,151_874,1.0")) == "IT1,151_874,1.0"
@@ -28,7 +33,7 @@ def test_flow_references() -> None:
 
 
 def test_build_key_and_key_text() -> None:
-    """Keys from mappings, and key strings checked."""
+    """This function checks keys built from mappings and key strings being checked."""
     assert build_key(DIMS, {"sex": ["1", "2"], "AGE": "Y15-74"}) == "....1+2.Y15-74."
     assert parsing._key(" M.IT.. ") == "M.IT.."
     assert parsing._key("") == "all"
@@ -37,7 +42,7 @@ def test_build_key_and_key_text() -> None:
 
 
 def test_last_update_edge_cases() -> None:
-    """No annotation, another dataflow and bad timestamps give None."""
+    """This function checks that no annotation, another dataflow and bad timestamps give None."""
     root = parsing._xml(load("dataflow_151_874.xml"))
     assert parsing._last_update(root, "999_1") is None
     bare = load("dataflow_151_874.xml").replace('id="LAST_UPDATE"', 'id="OTHER"')
@@ -55,7 +60,7 @@ def test_last_update_edge_cases() -> None:
 
 
 def test_names_by_language() -> None:
-    """A name in a missing language is empty."""
+    """This function checks that a name in a missing language is empty."""
     root = parsing._xml(load("dataflow_151_874.xml"))
     flow = next(root.iter(f"{{{parsing._NS['str']}}}Dataflow"))
     assert parsing._name_in(flow, "it") == "Tasso di disoccupazione  - dati mensili"

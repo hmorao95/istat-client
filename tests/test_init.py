@@ -1,14 +1,14 @@
-"""Tests for :mod:`istat` itself: the version and the public names."""
+"""This module tests :mod:`istat` itself: the version and the public names."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
+from pathlib import Path  # For finding the repository root
 
-import istat
+import istat  # For the package under test
 
 
 def test_version_matches_citation() -> None:
-    """The version in pyproject.toml, CITATION.cff, the README and the package agree."""
+    """This function checks that the version in pyproject.toml, CITATION.cff, the README and the package agree."""
     root = Path(__file__).resolve().parents[1]
     pyproject = (root / "pyproject.toml").read_text("utf-8")
     citation = (root / "CITATION.cff").read_text("utf-8")
@@ -20,7 +20,7 @@ def test_version_matches_citation() -> None:
 
 
 def test_public_names() -> None:
-    """Every exported name is importable from the package."""
+    """This function checks that every exported name is importable from the package."""
     assert sorted(istat.__all__) == [
         "AGENCY", "Availability", "BASE_URL", "BotChallengeError", "Istat",
         "IstatError", "KeySpec", "RATE_LIMIT", "RateLimitError", "__version__",

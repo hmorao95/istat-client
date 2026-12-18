@@ -1,11 +1,11 @@
-"""Shared pytest fixtures."""
+"""This module holds the shared pytest fixtures."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For the fixtures
 
-from istat import Istat
-from tests.fakes import FakeIstat
+from istat import Istat  # For the client fixture
+from tests.fakes import FakeIstat  # For the fake service fixture
 
 # wrapkit's fixtures: fresh throttles and recorded sleeps.
 pytest_plugins = ["wrapkit.testing"]
@@ -14,7 +14,7 @@ pytest_plugins = ["wrapkit.testing"]
 @pytest.fixture(autouse=True)
 def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
     """
-    Record wrapkit's sleeps instead of sleeping, on a fresh request budget.
+    This function records wrapkit's sleeps instead of sleeping, on a fresh request budget.
 
     Every client shares one throttle state per key, so the state is cleared
     for each test; the throttle then spaces requests by recorded sleeps, and
@@ -33,13 +33,13 @@ def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[f
 
 @pytest.fixture
 def fake() -> FakeIstat:
-    """The fake service behind the ``client`` fixture."""
+    """This function returns the fake service behind the ``client`` fixture."""
     return FakeIstat()
 
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, fake: FakeIstat) -> Istat:
-    """A client answered by the fake service."""
+    """This function returns a client answered by the fake service."""
     monkeypatch.setattr(
         Istat,
         "_request",

@@ -1,5 +1,5 @@
 """
-Public package interface for :mod:`istat`.
+This module is the public package interface for :mod:`istat`.
 
 This package wraps the SDMX web service of Istat, the Italian National
 Institute of Statistics (IstatData, ``esploradati.istat.it``): prices,
@@ -31,12 +31,22 @@ Exports:
     __version__: The package version.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from istat.cli import main
-from istat.client import BASE_URL, RATE_LIMIT, Istat
-from istat.exceptions import BotChallengeError, IstatError, RateLimitError
-from istat.parsing import AGENCY, Availability, KeySpec, build_key, parse_period
+from istat.cli import main  # For the public API: the console-script entry point
+from istat.client import BASE_URL, RATE_LIMIT, Istat  # For the public client names
+from istat.exceptions import (
+    BotChallengeError,  # For the public API
+    IstatError,  # For the public API
+    RateLimitError,  # For the public API
+)
+from istat.parsing import (
+    AGENCY,  # For the public API
+    Availability,  # For the public API
+    KeySpec,  # For the public API
+    build_key,  # For the public API
+    parse_period,  # For the public API
+)
 
 __version__ = "0.1.0"
 

@@ -1,46 +1,46 @@
-"""Tests for :mod:`istat.client`: browsing, data, the HTTP layer and writers."""
+"""This module tests :mod:`istat.client`: browsing, data, the HTTP layer and writers."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import builtins
-import datetime as dt
-import json
-from typing import TYPE_CHECKING, Any, cast
+import builtins  # For hiding polars from imports
+import datetime as dt  # For a date bound
+import json  # For reading the JSON output
+from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
-import pandas as pd
-import polars as pl
-import pytest
-import requests
+import pandas as pd  # For checking frames
+import polars as pl  # For checking the polars output
+import pytest  # For fixtures and raises checks
+import requests  # For the transport errors the fakes raise
 
 from istat import (
-    AGENCY,
-    BASE_URL,
-    RATE_LIMIT,
-    BotChallengeError,
-    Istat,
-    IstatError,
-    RateLimitError,
+    AGENCY,  # For the agency in expected paths
+    BASE_URL,  # For the base URL in expected requests
+    RATE_LIMIT,  # For the default rate limit
+    BotChallengeError,  # For the bot challenge checks
+    Istat,  # For building clients
+    IstatError,  # For the error checks
+    RateLimitError,  # For the rate-limit error checks
 )
-from istat import client as client_module
+from istat import client as client_module  # For the module's private helpers
 from tests.fakes import (
-    DIMS,
-    FLOW,
-    KEY,
-    LAST2,
-    REF,
-    FakeIstat,
-    FakeResponse,
-    FakeSession,
-    load,
-    session_client,
+    DIMS,  # For the expected dimension ids
+    FLOW,  # For the test dataflow
+    KEY,  # For the test series key
+    LAST2,  # For a second series key
+    REF,  # For the expected dataflow reference
+    FakeIstat,  # For the fake service
+    FakeResponse,  # For fake streamed answers
+    FakeSession,  # For the fake session
+    load,  # For reading fixtures
+    session_client,  # For clients on a fake session
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the tmp_path type hints
 
 
 def test_dataflows_search_in_both_languages(client: Istat, fake: FakeIstat) -> None:
-    """The list is fetched once and searched in English and Italian."""
+    """This function checks that the list is fetched once and searched in English and Italian."""
     flows = client.dataflows()
     assert flows.columns.tolist() == ["agency", "flow", "version", "name", "name_it"]
     assert len(flows) == 6
@@ -62,7 +62,7 @@ def test_dataflows_search_in_both_languages(client: Istat, fake: FakeIstat) -> N
 
 
 def test_dimensions_and_structure_request(client: Istat, fake: FakeIstat) -> None:
-    """One availableconstraint request brings the structure, then it is kept."""
+    """This function checks that one availableconstraint request brings the structure, then it is kept."""
     dims = client.dimensions(FLOW)
     assert dims["dimension"].tolist() == DIMS
     assert dims["position"].tolist() == list(range(1, 8))
@@ -81,7 +81,7 @@ def test_dimensions_and_structure_request(client: Istat, fake: FakeIstat) -> Non
 
 
 def test_codes(client: Istat, fake: FakeIstat) -> None:
-    """Codes with data, searched, and within a partial key."""
+    """This function checks the codes with data, searched, and within a partial key."""
     sex = client.codes(FLOW, "sex")
     assert sex["code"].tolist() == ["1", "2", "9"]
     assert sex.set_index("code").loc["9", "name"] == "total"
@@ -96,7 +96,7 @@ def test_codes(client: Istat, fake: FakeIstat) -> None:
 
 
 def test_client_build_key_checks_codes(client: Istat) -> None:
-    """Codes are checked against the codes with data, with a case hint."""
+    """This function checks that codes are checked against the codes with data, with a case hint."""
     key = client.build_key(FLOW, {"sex": ["1", "2"], "age": "Y15-74"})
     assert key == "....1+2.Y15-74."
     with pytest.raises(
@@ -111,7 +111,7 @@ def test_client_build_key_checks_codes(client: Istat) -> None:
 
 
 def test_availability(client: Istat, fake: FakeIstat) -> None:
-    """Availability from the constraint, update time from the dataflow."""
+    """This function checks that availability comes from the constraint and the update time from the dataflow."""
     avail = client.availability(FLOW)
     assert avail.flow == REF
     assert avail.updated == pd.Timestamp("2026-12-02T09:04:36.729Z")
@@ -124,7 +124,7 @@ def test_availability(client: Istat, fake: FakeIstat) -> None:
 
 
 def test_availability_missing(client: Istat, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A message without a constraint is an error."""
+    """This function checks that a message without a constraint is an error."""
     text = load("structure_151_874.xml")
     start = text.index("<structure:Constraints>")
     end = text.index("</structure:Constraints>") + len("</structure:Constraints>")
@@ -134,13 +134,13 @@ def test_availability_missing(client: Istat, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_last_updated(client: Istat, fake: FakeIstat) -> None:
-    """The dataflow's LAST_UPDATE annotation, in one small request."""
+    """This function checks that the update time comes from the dataflow's LAST_UPDATE annotation, in one small request."""
     assert client.last_updated(FLOW) == pd.Timestamp("2026-12-02T09:04:36.729Z")
     assert fake.calls[-1] == (f"dataflow/IT1/{FLOW}/latest", {}, None)
 
 
 def test_data_long_frame(client: Istat, fake: FakeIstat) -> None:
-    """SDMX-CSV 1.0 by content negotiation, typed and sorted."""
+    """This function checks that data come as SDMX-CSV 1.0 by content negotiation, typed and sorted."""
     frame = client.data(FLOW, KEY)
     assert len(frame) == 48
     assert frame.columns[:10].tolist() == [
@@ -159,7 +159,7 @@ def test_data_long_frame(client: Istat, fake: FakeIstat) -> None:
 
 
 def test_data_labels(client: Istat, fake: FakeIstat) -> None:
-    """labels=True adds each dimension's English label from the structure."""
+    """This function checks that labels=True adds each dimension's English label from the structure."""
     frame = client.data(FLOW, KEY, labels=True)
     assert frame.columns[:5].tolist() == [
         "key", "freq", "freq_label", "ref_area", "ref_area_label",
@@ -173,7 +173,7 @@ def test_data_labels(client: Istat, fake: FakeIstat) -> None:
 
 
 def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
-    """Period bounds, counts and a mapping key go into the query."""
+    """This function checks that period bounds, counts and a mapping key go into the query."""
     client.data(FLOW, KEY, start="2026-08", end=dt.date(2026, 10, 31))
     assert fake.data_calls()[-1][1] == {
         "startPeriod": "2026-08",
@@ -192,7 +192,7 @@ def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
 
 
 def test_data_argument_errors(client: Istat) -> None:
-    """Bad bounds, counts and shapes are refused before any request."""
+    """This function checks that bad bounds, counts and shapes are refused before any request."""
     with pytest.raises(ValueError, match="start='ottobre' is not a period"):
         client.data(FLOW, KEY, start="ottobre")
     with pytest.raises(ValueError, match="is after end"):
@@ -207,7 +207,7 @@ def test_data_argument_errors(client: Istat) -> None:
 
 
 def test_no_records_is_an_empty_frame(client: Istat) -> None:
-    """A key that matches nothing gives an empty frame in every shape."""
+    """This function checks that a key that matches nothing gives an empty frame in every shape."""
     assert client.data(FLOW, "X.X.X.X.X.X.X").empty
     tidy = client.data(FLOW, "X.X.X.X.X.X.X", tidy=True)
     assert tidy.empty
@@ -216,7 +216,7 @@ def test_no_records_is_an_empty_frame(client: Istat) -> None:
 
 
 def test_wide_and_tidy(client: Istat) -> None:
-    """One column per series; the tidy shape with Istat's unit attribute."""
+    """This function checks the wide shape (one column per series) and the tidy shape with Istat's unit attribute."""
     wide = client.data(FLOW, KEY, wide=True)
     assert wide.columns[0] == "date"
     assert len(wide.columns) == 1 + 24
@@ -235,7 +235,7 @@ def test_wide_and_tidy(client: Istat) -> None:
 
 
 def test_polars_output(client: Istat) -> None:
-    """as_polars returns a polars frame."""
+    """This function checks that as_polars returns a polars frame."""
     frame = client.data(FLOW, KEY, tidy=True, as_polars=True)
     assert isinstance(frame, pl.DataFrame)
     assert frame.height == 48
@@ -244,7 +244,7 @@ def test_polars_output(client: Istat) -> None:
 def test_polars_missing_gives_hint(
     client: Istat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without polars, the error names the extra."""
+    """This function checks that without polars, the error names the extra."""
     real_import = builtins.__import__
 
     def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
@@ -258,7 +258,7 @@ def test_polars_missing_gives_hint(
 
 
 def test_request_streams_decodes_and_never_caches() -> None:
-    """Answers are streamed, decoded as UTF-8 (BOM dropped) and never kept."""
+    """This function checks that answers are streamed, decoded as UTF-8 (BOM dropped) and never kept."""
     body = "﻿DATAFLOW,X\nIT1:A(1.0),Città\n"
     first, second = FakeResponse(200, body), FakeResponse(200, body)
     session = FakeSession(first, second)
@@ -278,7 +278,7 @@ def test_request_streams_decodes_and_never_caches() -> None:
 
 
 def test_structure_kept_when_connection_stalls_after_it() -> None:
-    """A complete message survives a stalled or dropped connection after it."""
+    """This function checks that a complete message survives a stalled or dropped connection after it."""
     xml = load("dataflow_151_874.xml")
     stalled = FakeResponse(200, xml, fail=requests.ConnectionError("Read timed out"))
     session = FakeSession(stalled)
@@ -287,7 +287,7 @@ def test_structure_kept_when_connection_stalls_after_it() -> None:
 
 
 def test_reading_stops_at_the_closing_tag() -> None:
-    """Only a structure message stops at its closing tag; a CSV is read to the end."""
+    """This function checks that only a structure message stops at its closing tag; a CSV is read to the end."""
     xml = load("dataflow_151_874.xml").encode("utf-8")
     resp = FakeResponse(200, fail=AssertionError("read past the closing tag"))
     resp.content = xml + b"\r\n"
@@ -302,7 +302,7 @@ def test_reading_stops_at_the_closing_tag() -> None:
 
 
 def test_incomplete_body_raises() -> None:
-    """A connection lost before the message is complete is an error."""
+    """This function checks that a connection lost before the message is complete is an error."""
     cut = FakeResponse(
         200,
         load("dataflow_151_874.xml")[:500],
@@ -316,7 +316,7 @@ def test_incomplete_body_raises() -> None:
 
 
 def test_no_records_is_empty() -> None:
-    """A 404 NoRecordsFound is empty with missing_ok, an error without."""
+    """This function checks that a 404 NoRecordsFound is empty with missing_ok, an error without."""
     nothing = load("no_records.txt")
     session = FakeSession(FakeResponse(404, nothing), FakeResponse(404, nothing))
     client = session_client(session)
@@ -326,7 +326,7 @@ def test_no_records_is_empty() -> None:
 
 
 def test_http_errors_are_short() -> None:
-    """Error answers become one short line, with advice where it helps."""
+    """This function checks that error answers become one short line, with advice where it helps."""
     session = FakeSession(
         FakeResponse(404, "Could not find Dataflow and/or DSD"),
         FakeResponse(422, load("not_enough_keys.txt")),
@@ -356,7 +356,7 @@ def test_http_errors_are_short() -> None:
     ],
 )
 def test_bot_challenge_is_a_clear_error(response: FakeResponse) -> None:
-    """A bot challenge is raised at once, never retried or passed."""
+    """This function checks that a bot challenge is raised at once, never retried or passed."""
     session = FakeSession(response)
     with pytest.raises(BotChallengeError, match="does not try to pass it"):
         session_client(session, max_retries=0)._request("data/X/Y")
@@ -364,7 +364,7 @@ def test_bot_challenge_is_a_clear_error(response: FakeResponse) -> None:
 
 
 def test_a_plain_error_is_not_a_challenge() -> None:
-    """The service's own text errors are normal errors."""
+    """This function checks that the service's own text errors are normal errors."""
     for status, text in ((422, load("not_enough_keys.txt")), (403, "Forbidden")):
         resp = FakeResponse(status, text)
         assert not client_module._is_challenge(
@@ -373,7 +373,7 @@ def test_a_plain_error_is_not_a_challenge() -> None:
 
 
 def test_server_errors_are_retried_but_429_and_500_are_not(sleeps: list[float]) -> None:
-    """A 503 is retried (each attempt throttled); a 429 or 500 is raised at once."""
+    """This function checks that a 503 is retried (each attempt throttled); a 429 or 500 is raised at once."""
     session = FakeSession(FakeResponse(503, "busy"), FakeResponse(200, "ok"))
     assert session_client(session)._request("data/X/Y", accept="x") == "ok"
     assert len(session.calls) == 2
@@ -385,7 +385,7 @@ def test_server_errors_are_retried_but_429_and_500_are_not(sleeps: list[float]) 
 
 
 def test_rate_limit_default_and_ceiling() -> None:
-    """Four a minute by default; slower is kept, faster raises."""
+    """This function checks the rate limit: four a minute by default; slower is kept, faster raises."""
     assert RATE_LIMIT.per_minute == 4
     assert RATE_LIMIT.interval == pytest.approx(15.0)
     assert "sdmx-web-services" in RATE_LIMIT.source
@@ -397,12 +397,12 @@ def test_rate_limit_default_and_ceiling() -> None:
 
 @pytest.mark.parametrize("rate", [None, 0])
 def test_rate_limit_cannot_be_disabled(rate: float | None) -> None:
-    """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
+    """This function checks that ``None`` and ``0`` mean the limit's rate, not "no throttle"."""
     assert Istat(requests_per_second=rate)._throttle.interval == pytest.approx(15.0)
 
 
 def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
-    """Every request, structure or data, waits; clients share one budget."""
+    """This function checks that every request, structure or data, waits; clients share one budget."""
     first = FakeSession(FakeResponse(200, "a"))
     second = FakeSession(FakeResponse(200, "b"), FakeResponse(200, "c"))
     assert session_client(first)._request("data/X/all", accept="x") == "a"
@@ -415,7 +415,7 @@ def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
 
 
 def test_default_session() -> None:
-    """The default client sends the package User-Agent and names itself."""
+    """This function checks that the default client sends the package User-Agent and names itself."""
     client = Istat()
     assert "istat-client/" in client.user_agent
     assert repr(client) == "Istat(timeout=300.0)"
@@ -423,7 +423,7 @@ def test_default_session() -> None:
 
 
 def test_default_session_sends_the_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Requests through the client's own session carry its User-Agent."""
+    """This function checks that requests through the client's own session carry its User-Agent."""
     client = Istat()
     session = FakeSession(FakeResponse(200, "ok"))
     monkeypatch.setattr(client.session, "get", session.get)
@@ -433,7 +433,7 @@ def test_default_session_sends_the_user_agent(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_a_callers_session_keeps_its_user_agent() -> None:
-    """A session with a User-Agent of its own keeps it (force_user_agent off)."""
+    """This function checks that a session with a User-Agent of its own keeps it (force_user_agent off)."""
     session = FakeSession(FakeResponse(200, "ok"))
     session.headers["User-Agent"] = "my-app/1.0"
     client = session_client(session)
@@ -443,7 +443,7 @@ def test_a_callers_session_keeps_its_user_agent() -> None:
 
 
 def test_a_session_can_be_replaced() -> None:
-    """Assigning a session sends through it from then on."""
+    """This function checks that assigning a session sends through it from then on."""
     client = Istat()
     session = FakeSession(FakeResponse(200, "ok"))
     client.session = cast("requests.Session", session)
@@ -452,7 +452,7 @@ def test_a_session_can_be_replaced() -> None:
 
 
 def test_timeouts_and_retries_settings() -> None:
-    """A 30 s connect timeout next to the read timeout; max_retries applies."""
+    """This function checks the 30 s connect timeout next to the read timeout, and that max_retries applies."""
     session = FakeSession(FakeResponse(200, "ok"))
     client = session_client(session, timeout=60.0, max_retries=3)
     assert client.connect_timeout == pytest.approx(30.0)
@@ -463,7 +463,7 @@ def test_timeouts_and_retries_settings() -> None:
 
 
 def test_writers(client: Istat, tmp_path: Path) -> None:
-    """CSV, Excel, Parquet and JSON."""
+    """This function checks the CSV, Excel, Parquet and JSON writers."""
     assert client.to_csv(tmp_path / "a.csv", FLOW, KEY).exists()
     assert client.to_excel(tmp_path / "a.xlsx", FLOW, KEY, tidy=True).exists()
     assert client.to_parquet(tmp_path / "a.parquet", FLOW, KEY, wide=True).exists()

@@ -1,5 +1,5 @@
 """
-Dataflow references, series keys and structure messages.
+This module parses dataflow references, series keys and structure messages.
 
 Pure helpers, no HTTP: they parse and check the dataflow references and keys
 a caller writes, read Istat's structure messages (the dataflow list with its
@@ -8,20 +8,20 @@ dataflow's ``LAST_UPDATE`` annotation) and check dimension names and codes
 against a structure. The SDMX parsing itself comes from :mod:`wrapkit.sdmx`.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import numbers  # Accepts numpy integers where ints are.
-from collections.abc import Mapping, Sequence  # Keys and code lists.
-from typing import TYPE_CHECKING
+import numbers  # For accepting numpy integers as counts
+from collections.abc import Mapping, Sequence  # For key and code-list types
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd  # The tabular data type returned throughout.
-from wrapkit import sdmx
+import pandas as pd  # For the dataflow list's frame type
+from wrapkit import sdmx  # For the shared SDMX parsers
 
-from istat.exceptions import IstatError
+from istat.exceptions import IstatError  # For the error raised on bad input
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    import xml.etree.ElementTree as ET
+    import xml.etree.ElementTree as ET  # For the XML element type hints
 
 __all__ = ["AGENCY", "Availability", "KeySpec", "build_key", "parse_period"]
 
@@ -63,7 +63,7 @@ _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 # --------------------------------------------------------------------------- #
 def _flow(flow: str) -> sdmx.FlowRef:
     """
-    Parse and check a dataflow reference; a bare id belongs to ``IT1``.
+    This function parses and checks a dataflow reference; a bare id belongs to ``IT1``.
 
     Args:
         flow (str): ``151_874``, ``IT1,151_874`` or ``IT1,151_874,1.0``.
@@ -76,7 +76,7 @@ def _flow(flow: str) -> sdmx.FlowRef:
 
 def _flow_ref(ref: sdmx.FlowRef) -> str:
     """
-    Return the dataflow reference a data or availability query takes.
+    This function returns the dataflow reference a data or availability query takes.
 
     Args:
         ref (sdmx.FlowRef): The dataflow.
@@ -90,7 +90,7 @@ def _flow_ref(ref: sdmx.FlowRef) -> str:
 
 def _key(key: str) -> str:
     """
-    Normalise and check a key string.
+    This function normalises and checks a key string.
 
     Args:
         key (str): Codes joined by dots; ``all`` (or nothing) for every
@@ -107,7 +107,7 @@ def _key(key: str) -> str:
 # --------------------------------------------------------------------------- #
 def _xml(text: str) -> ET.Element:
     """
-    Parse an SDMX-ML message (see :func:`wrapkit.sdmx.parse_xml`).
+    This function parses an SDMX-ML message (see :func:`wrapkit.sdmx.parse_xml`).
 
     Args:
         text (str): The XML document.
@@ -120,7 +120,7 @@ def _xml(text: str) -> ET.Element:
 
 def _name_in(element: ET.Element, lang: str) -> str:
     """
-    Return an element's name in one language, or ``""``.
+    This function returns an element's name in one language, or ``""``.
 
     Args:
         element (ET.Element): A dataflow, concept or code.
@@ -137,7 +137,7 @@ def _name_in(element: ET.Element, lang: str) -> str:
 
 def _parse_dataflows(text: str) -> pd.DataFrame:
     """
-    Read the dataflow list, with the English and Italian names.
+    This function reads the dataflow list, with the English and Italian names.
 
     Args:
         text (str): A ``dataflow/IT1/all`` structure message (stubs suffice).
@@ -159,7 +159,7 @@ def _parse_dataflows(text: str) -> pd.DataFrame:
 
 def _last_update(root: ET.Element, flow_id: str) -> pd.Timestamp | None:
     """
-    Read a dataflow's ``LAST_UPDATE`` annotation.
+    This function reads a dataflow's ``LAST_UPDATE`` annotation.
 
     Istat's content constraints carry no ``validFrom``; the dataflow itself
     says when its data last changed.
@@ -182,7 +182,7 @@ def _last_update(root: ET.Element, flow_id: str) -> pd.Timestamp | None:
 
 def _utc(text: str) -> pd.Timestamp | None:
     """
-    Parse a timestamp as UTC.
+    This function parses a timestamp as UTC.
 
     Args:
         text (str): Such as ``2026-12-02T09:04:36.729Z``.
@@ -201,7 +201,7 @@ def _utc(text: str) -> pd.Timestamp | None:
 
 def _parse_structure(text: str, ref: sdmx.FlowRef) -> sdmx.Structure:
     """
-    Read an ``availableconstraint`` answer with its references.
+    This function reads an ``availableconstraint`` answer with its references.
 
     The answer holds the dataflow, its data structure, the concepts, the
     dimensions' code lists cut to the codes with data and the "actual"
@@ -227,7 +227,7 @@ def _parse_structure(text: str, ref: sdmx.FlowRef) -> sdmx.Structure:
 # --------------------------------------------------------------------------- #
 def _find_dimension(spec: sdmx.Structure, name: str) -> sdmx.Component:
     """
-    Find a dimension by id, ignoring case.
+    This function finds a dimension by id, ignoring case.
 
     Args:
         spec (sdmx.Structure): The structure.
@@ -250,7 +250,7 @@ def _find_dimension(spec: sdmx.Structure, name: str) -> sdmx.Component:
 
 def _check_codes(spec: sdmx.Structure, key: str) -> None:
     """
-    Check every code of a key against its dimension's codes with data.
+    This function checks every code of a key against its dimension's codes with data.
 
     Args:
         spec (sdmx.Structure): The structure.
@@ -278,7 +278,7 @@ def _check_codes(spec: sdmx.Structure, key: str) -> None:
 
 def _count(value: int | None, name: str) -> str | None:
     """
-    Check an observation count.
+    This function checks an observation count.
 
     Args:
         value (int | None): The count.

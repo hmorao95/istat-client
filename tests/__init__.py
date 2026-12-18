@@ -1,1 +1,1 @@
-"""Tests for the :mod:`istat` package."""
+"""This module tests the :mod:`istat` package."""
