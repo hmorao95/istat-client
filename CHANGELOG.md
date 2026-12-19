@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots; files written through `wrapkit.io.write_frame` are now
+  the same bytes on every run and OS (CSV with `\n` line endings).
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed
