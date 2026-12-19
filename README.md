@@ -205,6 +205,10 @@ returns a `polars.DataFrame` in any shape.
   yourself.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
+- The update is wrapkit's `update_frame`: the file is sorted by the key and
+  the same data gives the same bytes on every run. Use the same shape and
+  `labels` setting on every run: a file with other columns raises
+  `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
 
 Each run is one request. To save it, check `last_updated()` first and run
 the update only when the dataflow changed since your last run:

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast  # For checker-only imports and casts
 
 import pandas as pd  # For reading the stored CSV
 import pytest  # For raises and approx checks
+from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
 from istat import incremental  # For the helpers under test
 from tests.fakes import FLOW, KEY, LAST2, FakeIstat  # For the fakes and test keys
@@ -72,6 +73,17 @@ def test_update_csv_tidy_and_errors(client: Istat, tmp_path: Path) -> None:
     assert client.update_csv(empty, FLOW, "X.X.X.X.X.X.X").empty
     assert not empty.exists()
     assert client.update_csv(path, FLOW, "X.X.X.X.X.X.X", tidy=True).empty
+
+
+def test_update_csv_refuses_other_columns(client: Istat, tmp_path: Path) -> None:
+    """This function checks that switching labels on raises SchemaChangeError and leaves the file alone."""
+    path = tmp_path / "unemployment.csv"
+    client.update_csv(path, FLOW, KEY)
+    written = path.read_bytes()
+    assert b"\r\n" not in written
+    with pytest.raises(SchemaChangeError, match="lack"):
+        client.update_csv(path, FLOW, KEY, labels=True)
+    assert path.read_bytes() == written
 
 
 def test_lookback_start_without_dates(tmp_path: Path) -> None:
