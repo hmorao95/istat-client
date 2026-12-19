@@ -1,6 +1,6 @@
 [project]
 name = "istat-client"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python wrapper for the Istat SDMX web service (IstatData, esploradati.istat.it): search Italy's official statistics by Italian or English name, describe their dimensions and codes, and fetch them as typed, wide or tidy time series, within Istat's limit of 5 queries a minute."
 readme = "README.md"
 requires-python = ">=3.12"
