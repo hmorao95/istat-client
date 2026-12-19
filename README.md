@@ -1,6 +1,10 @@
 # istat-client
+*This project is independent and not affiliated with or endorsed by the Italian National Institute of Statistics (Istat).*
+*It was built to make research data extraction from the Italian National Institute of Statistics (Istat) less burdensome and more reproducible: every request is rate-limited, logged and recorded with its provenance.*
 
 [![PyPI](https://img.shields.io/pypi/v/istat-client.svg)](https://pypi.org/project/istat-client/)
+[![Downloads](https://static.pepy.tech/badge/istat-client/month)](https://pepy.tech/projects/istat-client)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/istat-client)](https://github.com/hmorao95/istat-client/releases)
 [![CI](https://github.com/hmorao95/istat-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/istat-client/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/istat-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/istat-client/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
