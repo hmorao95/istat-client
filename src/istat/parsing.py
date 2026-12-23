@@ -50,6 +50,10 @@ _SOURCE = "Istat"
 _FLOW_EXAMPLE = "151_874 or IT1,151_874"
 _KEY_EXAMPLE = "M.IT.UNEM_R.Y.9.Y15-74."
 
+# The longest key built from a list of codes: IIS, which serves IstatData,
+# refuses a path segment over 260 characters by default.
+_MAX_KEY = 250
+
 # SDMX-ML 2.1 namespaces, for the parts wrapkit does not read.
 _NS = {
     "str": "http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure",
@@ -100,6 +104,37 @@ def _key(key: str) -> str:
         str: The key without blanks (``all`` for an empty one).
     """
     return sdmx.key_text(key, example=_KEY_EXAMPLE)
+
+
+def _narrow_key(key: str, new: pd.DataFrame, fetched: pd.DataFrame) -> str:
+    """
+    This function narrows a key to the codes of the series that are new.
+
+    A dimension in which the new series use every code fetched keeps the
+    caller's part; the others get the new series' codes. So a new edition
+    turns ``M.IT.UNEM_R.Y.9.Y15-74.`` into
+    ``M.IT.UNEM_R.Y.9.Y15-74.2026M12G2``. The result may match stored series
+    as well.
+
+    Args:
+        key (str): The key that was fetched; ``all`` for every series.
+        new (pd.DataFrame): The long rows of the new series.
+        fetched (pd.DataFrame): All the long rows fetched.
+
+    Returns:
+        str: The narrower key, or ``key`` itself when the codes would make it
+        too long for the service.
+    """
+    dims = sdmx.dimension_columns(fetched)
+    parts = key.split(".") if key != "all" else [""] * len(dims)
+    if len(parts) != len(dims):
+        return key
+    for i, dim in enumerate(dims):
+        codes = new[dim].dropna().unique()
+        if len(codes) < fetched[dim].dropna().nunique():
+            parts[i] = "+".join(codes)
+    narrow = ".".join(parts)
+    return narrow if len(narrow) <= _MAX_KEY else key
 
 
 # --------------------------------------------------------------------------- #

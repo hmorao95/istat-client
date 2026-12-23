@@ -149,6 +149,13 @@ in the key for one vintage, or leave it empty for every release.
 inclusive, and a coarser label covers its whole period: `end="2025"` includes
 2025-Q4 and 2025-12. `parse_period(label)` does the conversion on its own.
 
+Istat's service answers with periods after the end bound (a month too many, or
+a whole year for a year bound), so the client cuts every answer at `end`. A row
+whose period label it does not recognise has no `date`; it is kept, and a
+warning is logged. With `end`, `last_n` is counted here, after the cut, so the
+service sends every observation up to `end`: add a `start` to keep a large
+answer small.
+
 ### Units
 
 Istat's unit attribute is `UNIT_MEAS` (not SDMX's usual `UNIT_MEASURE`), with
@@ -203,6 +210,10 @@ returns a `polars.DataFrame` in any shape.
   default) before the earliest of the series' last stored dates, so a series
   that lags the others is re-read too. Pass `start` to choose the window
   yourself.
+- A series the file does not hold yet, such as the new `EDITION` that comes
+  with a release, is fetched again from its first period (one more request for
+  all the new series together), so it is stored with its full history. With an
+  explicit `start`, new series begin at that `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
 - The update is wrapkit's `update_frame`: the file is sorted by the key and
@@ -210,7 +221,7 @@ returns a `polars.DataFrame` in any shape.
   `labels` setting on every run: a file with other columns raises
   `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
 
-Each run is one request. To save it, check `last_updated()` first and run
+Each run is one request, or two when there are new series. To save it, check `last_updated()` first and run
 the update only when the dataflow changed since your last run:
 
 ```python

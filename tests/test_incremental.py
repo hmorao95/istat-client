@@ -9,7 +9,14 @@ import pytest  # For raises and approx checks
 from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
 from istat import incremental  # For the helpers under test
-from tests.fakes import FLOW, KEY, LAST2, FakeIstat  # For the fakes and test keys
+from tests.fakes import (
+    FLOW,  # For the test dataflow
+    KEY,  # For the test series key
+    LAST2,  # For a second series key
+    FakeIstat,  # For the fake service type
+    PeriodIstat,  # For a service that honours the period bounds
+    period_client,  # For a client on that service
+)
 
 if TYPE_CHECKING:
     from pathlib import Path  # For the tmp_path type hints
@@ -84,6 +91,62 @@ def test_update_csv_refuses_other_columns(client: Istat, tmp_path: Path) -> None
     with pytest.raises(SchemaChangeError, match="lack"):
         client.update_csv(path, FLOW, KEY, labels=True)
     assert path.read_bytes() == written
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+@pytest.mark.parametrize("key", ["M.IT.UNEM_R.Y.9.NA.", None])
+def test_update_csv_fetches_new_series_whole(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str | None, *, tidy: bool
+) -> None:
+    """This function checks that a new edition is stored from its first period, with one more request."""
+    service = PeriodIstat({"2026M10G1": "2026-08", "2026M10G29": "2026-09"})
+    client = period_client(monkeypatch, service)
+    path = tmp_path / "unemployment.csv"
+    client.update_csv(path, FLOW, key, tidy=tidy)
+    assert client.update_csv(path, FLOW, key, tidy=tidy).empty
+    assert len(service.calls) == 2  # nothing new: one request a run
+    service.editions["2026M12G2"] = "2026-10"
+    changed = client.update_csv(path, FLOW, key, tidy=tidy)
+    assert len(changed) == 82  # 2020-01 to 2026-10
+    window, whole = service.calls[2:]
+    assert window[1] == {"startPeriod": "2024-08-01"}
+    assert whole[1] == {}
+    assert whole[0].endswith("......2026M12G2" if key is None else ".NA.2026M12G2")
+    stored = pd.read_csv(path, dtype=str)
+    assert stored.groupby("edition")["date"].min().eq("2020-01-01").all()
+    assert client.update_csv(path, FLOW, key, tidy=tidy).empty
+    assert len(service.calls) == 5
+
+
+def test_update_csv_new_series_keep_the_other_filters(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that ``end`` holds for the full history and an explicit start replaces it."""
+    service = PeriodIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    path = tmp_path / "unemployment.csv"
+    key = "M.IT.UNEM_R.Y.9.NA."
+    client.update_csv(path, FLOW, key, end="2024")
+    service.editions["2026M10G29"] = "2026-09"
+    changed = client.update_csv(path, FLOW, key, end="2024")
+    assert changed["time_period"].tolist()[:: len(changed) - 1] == [
+        "2020-01",
+        "2024-12",
+    ]
+    service.editions["2026M12G2"] = "2026-10"
+    calls = len(service.calls)
+    changed = client.update_csv(path, FLOW, key, start="2023", end="2024")
+    assert len(changed) == 24
+    assert len(service.calls) == calls + 1
+
+
+def test_with_history() -> None:
+    """This function checks which rows of the second answer are taken."""
+    window = pd.DataFrame({"key": ["a", "b"], "date": [3, 3], "v": [1, 2]})
+    whole = pd.DataFrame({"key": ["a", "b", "b"], "date": [1, 1, 3], "v": [7, 8, 9]})
+    merged = incremental._with_history(window, whole, {"a"})
+    assert merged.to_numpy().tolist() == [["a", 3, 1], ["b", 1, 8], ["b", 3, 9]]
+    assert incremental._with_history(window, whole.iloc[:0], {"a"}) is window
 
 
 def test_lookback_start_without_dates(tmp_path: Path) -> None:

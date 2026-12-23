@@ -13,12 +13,16 @@ from __future__ import annotations  # For postponed evaluation of annotations
 from pathlib import Path  # For the fixtures folder
 from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
+import pandas as pd  # For the made-up months
 import requests  # For the session type named in the cast
+from wrapkit import sdmx  # For the end of a period
 
 from istat import Istat, IstatError  # For the client built on fakes and its error
 
 if TYPE_CHECKING:
     from collections.abc import Iterator  # For the body chunk iterator hint
+
+    import pytest  # For the monkeypatch type hint
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -129,3 +133,56 @@ class FakeSession:
 def session_client(session: FakeSession, **kwargs: Any) -> Istat:
     """This function builds a client on a fake session (the throttle's sleeps are recorded)."""
     return Istat(session=cast("requests.Session", session), **kwargs)
+
+
+class PeriodIstat:
+    """
+    This class is a fake service with made-up monthly data that honours the period bounds.
+
+    Like the live service, it answers past ``endPeriod``: to the end of the
+    next year for a year, one month more for any other bound.
+    """
+
+    def __init__(self, editions: dict[str, str], *, first: str = "2020-01") -> None:
+        """This method sets up one series per edition, from ``first`` to its last month."""
+        self.editions = editions
+        self.first = first
+        self.extra = ""
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    def request(self, path: str, params: Any = (), **_: Any) -> str:
+        """This method answers a data request as SDMX-CSV."""
+        query = dict(params)
+        self.calls.append((path, query))
+        start = pd.Period(query.get("startPeriod", self.first)[:7], "M")
+        end = query.get("endPeriod")
+        stop = None
+        if end is not None and not end.startswith("9999"):
+            stop = pd.Period(sdmx.period_after(end), "M") + (11 if len(end) == 4 else 0)
+        wanted = path.rsplit(".", 1)[-1] if "." in path else ""
+        rows = []
+        for edition, last in self.editions.items():
+            months = [
+                m
+                for m in pd.period_range(self.first, last, freq="M")
+                if m >= start and (stop is None or m <= stop)
+            ]
+            if wanted and edition not in wanted.split("+"):
+                continue
+            if "firstNObservations" in query:
+                months = months[: int(query["firstNObservations"])]
+            if "lastNObservations" in query:
+                months = months[-int(query["lastNObservations"]) :]
+            rows += [
+                f"IT1:151_874(1.0),M,IT,UNEM_R,Y,9,NA,{edition},{m},{m.month}.5,,,"
+                for m in months
+            ]
+        head = ",".join(["DATAFLOW", *DIMS, "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"])
+        return "\n".join([f"{head},UNIT_MEAS,UNIT_MULT", *rows]) + "\n" + self.extra
+
+
+def period_client(monkeypatch: pytest.MonkeyPatch, service: PeriodIstat) -> Istat:
+    """This function returns a client answered by a :class:`PeriodIstat`."""
+    client = Istat()
+    monkeypatch.setattr(client, "_request", service.request)
+    return client

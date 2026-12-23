@@ -2,7 +2,8 @@
 This module provides incremental CSV updates: the look-back window and the upsert.
 
 Pure helpers, no HTTP: they read a stored extract, find where a look-back
-re-fetch starts, check the extract's shape and merge fetched rows into it.
+re-fetch starts and which series the extract holds, check the extract's shape
+and merge fetched rows into it.
 The update itself is wrapkit's :func:`wrapkit.incremental.update_frame`.
 """
 
@@ -75,6 +76,54 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     if last.empty:
         return None
     return (last.min() - pd.Timedelta(days=days)).date()
+
+
+def _stored_series(path: Path, dims: Sequence[str], *, tidy: bool) -> set[str]:
+    """
+    This function returns the keys of the series a stored extract holds.
+
+    Args:
+        path (Path): The stored CSV (it exists and is not empty).
+        dims (Sequence[str]): The dataflow's dimension columns, in key order.
+        tidy (bool): Whether the extract is in the tidy shape, which has no
+            ``key`` column: the keys are joined from the dimensions.
+
+    Returns:
+        set[str]: Series keys, as in the long shape's ``key`` column.
+    """
+    # Only an empty cell is missing: "NA" can be a code.
+    stored = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if tidy:
+        parts = stored.reindex(columns=list(dims), fill_value="")
+        return set(parts.agg(".".join, axis=1))
+    return set(stored[_KEY])
+
+
+def _with_history(
+    window: pd.DataFrame, whole: pd.DataFrame, known: set[str]
+) -> pd.DataFrame:
+    """
+    This function replaces the look-back rows of new series with their full history.
+
+    Args:
+        window (pd.DataFrame): The long rows of the look-back window.
+        whole (pd.DataFrame): The long rows fetched without a start; it may
+            also hold stored series, which are ignored.
+        known (set[str]): The keys of the stored series.
+
+    Returns:
+        pd.DataFrame: The window's rows and the new series' full history,
+        sorted by key, then date.
+    """
+    if whole.empty:
+        return window
+    added = whole[~whole[_KEY].isin(known)]
+    rest = window[~window[_KEY].isin(added[_KEY])]
+    if rest.empty:
+        return added.reset_index(drop=True)
+    return pd.concat([rest, added]).sort_values(
+        [_KEY, _DATE], kind="stable", ignore_index=True
+    )
 
 
 def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFrame:
