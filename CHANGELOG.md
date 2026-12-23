@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `end` is now really the last period returned. Istat's service sends later
+  periods too: for the monthly unemployment rate, `end="2024"` returned data to
+  2025-12, and `end="2024-06"`, `"2024-Q2"` or `2024-06-30` returned 2024-07,
+  without a warning. The client now drops every period that starts after the one
+  `end` names, in `data`, the exports, `new_observations`, `update_csv` and the
+  command line. With `end`, `last_n` counts back from `end` (it counted from the
+  later periods Istat added). A row whose period label is not recognised is
+  kept, and a warning is logged. **Extracts made with `end` may hold rows after
+  it, and `update_csv` never deletes stored rows: remove them, or delete the
+  file and create it again.**
+- `update_csv` stores new series with their full history. In a dataflow with an
+  `EDITION` dimension, and a key that leaves the edition open, each release adds
+  a series; the look-back fetched only its last years (about 730 days before the
+  earliest last stored date), and later runs never filled the gap. The client
+  now asks once more, without a start, for the series that are not in the file
+  yet; a run without new series is still one request. With an explicit `start`,
+  new series still begin there. **Series that were stored short stay short: to
+  repair a file, run `update_csv` once with `start` set to the first period you
+  want (`start="2004"` for the unemployment rate), or delete the file and create
+  it again.**
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `wrapkit.incremental.update_frame`,

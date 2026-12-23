@@ -65,3 +65,23 @@ def test_names_by_language() -> None:
     flow = next(root.iter(f"{{{parsing._NS['str']}}}Dataflow"))
     assert parsing._name_in(flow, "it") == "Tasso di disoccupazione  - dati mensili"
     assert not parsing._name_in(flow, "de")
+
+
+def test_narrow_key() -> None:
+    """This function checks that a key is narrowed only where the new series use fewer codes."""
+    fetched = pd.DataFrame(
+        {
+            "key": ["M.1.a", "M.2.a", "M.1.b", "M.2.b"],
+            "freq": "M",
+            "sex": ["1", "2", "1", "2"],
+            "edition": ["a", "a", "b", "b"],
+            "time_period": "2026-10",
+        }
+    )
+    new = fetched.iloc[2:]
+    assert parsing._narrow_key("M.1+2.", new, fetched) == "M.1+2.b"
+    assert parsing._narrow_key("all", new, fetched) == "..b"
+    assert parsing._narrow_key("all", fetched, fetched) == ".."
+    assert parsing._narrow_key("M.", new, fetched) == "M."
+    long = fetched.assign(edition=["a", "a", "b" * 200, "c" * 200])
+    assert parsing._narrow_key("M..", long.iloc[2:], long) == "M.."

@@ -27,7 +27,8 @@ Layout:
     `RateLimitError`, re-exported).
   - `parsing.py`: dataflow references, keys, structure messages, `AGENCY`,
     `KeySpec`, code checks (no HTTP).
-  - `frames.py`: dimension labels and the tidy shape (no HTTP).
+  - `frames.py`: dimension labels, the cut at the end bound and the tidy
+    shape (no HTTP).
   - `incremental.py`: the look-back window and the upsert for `update_csv`
     (no HTTP).
 - `tests/`: network-mocked pytest suite, plus one test marked `live`.
@@ -173,6 +174,10 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
     1.0, `DATAFLOW` (`IT1:151_874(1.0)`), then the component ids, no labels.
     The client uses it and joins labels from the structure on request.
   - `format=jsondata` works (SDMX-JSON 2.0); unused.
+  - **`endPeriod` lets later periods through** (seen on 23 December 2026, one
+    monthly dataflow): `2024` answers to 2025-12; `2024-06`, `2024-Q2` and
+    `2024-06-30` answer to 2024-07. `startPeriod` was exact. The client cuts
+    the answer (`_until`) and, with an end, counts `last_n` itself.
   - `startPeriod` (`2026-08`) and `lastNObservations` work. Rows come
     unsorted (latest first with `lastNObservations`); the client sorts by
     key, then date.

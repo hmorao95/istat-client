@@ -31,7 +31,9 @@ from tests.fakes import (
     FakeIstat,  # For the fake service
     FakeResponse,  # For fake streamed answers
     FakeSession,  # For the fake session
+    PeriodIstat,  # For a service that honours the period bounds
     load,  # For reading fixtures
+    period_client,  # For a client on that service
     session_client,  # For clients on a fake session
 )
 
@@ -460,6 +462,81 @@ def test_timeouts_and_retries_settings() -> None:
     assert client._policy.statuses == frozenset({502, 503, 504})
     client._request("data/X/Y", accept="x")
     assert session.calls[0]["timeout"] == (30.0, 60.0)
+
+
+MONTHLY = "M.IT.UNEM_R.Y.9.NA."
+
+
+@pytest.mark.parametrize(
+    ("end", "last"),
+    [
+        ("2024", "2024-12"),
+        ("2024-S1", "2024-06"),
+        ("2024-Q2", "2024-06"),
+        ("2024-06", "2024-06"),
+        ("2024-M06", "2024-06"),
+        ("2024-W26", "2024-06"),
+        ("2024-06-30", "2024-06"),
+        (dt.date(2024, 6, 30), "2024-06"),
+        ("9999-12-31", "2026-10"),
+    ],
+)
+def test_end_is_the_last_period(
+    monkeypatch: pytest.MonkeyPatch, end: str | dt.date, last: str
+) -> None:
+    """This function checks that periods Istat sends after ``end`` are dropped, in every shape."""
+    client = period_client(monkeypatch, PeriodIstat({"2026M12G2": "2026-10"}))
+    long = client.data(FLOW, MONTHLY, end=end)
+    assert long["time_period"].iloc[0] == "2020-01"
+    assert long["time_period"].iloc[-1] == last
+    day = pd.Timestamp(f"{last}-01")
+    assert client.data(FLOW, MONTHLY, end=end, tidy=True)["date"].max() == day
+    assert client.data(FLOW, MONTHLY, end=end, wide=True)["date"].max() == day
+
+
+def test_end_in_exports_and_updates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that exports, new_observations and update_csv stop at ``end`` too."""
+    client = period_client(monkeypatch, PeriodIstat({"2026M12G2": "2026-10"}))
+    path = client.to_csv(tmp_path / "a.csv", FLOW, MONTHLY, end="2024")
+    assert pd.read_csv(path)["time_period"].max() == "2024-12"
+    new = client.new_observations(pd.DataFrame(), FLOW, MONTHLY, end="2024-Q2")
+    assert new["time_period"].max() == "2024-06"
+    stored = tmp_path / "b.csv"
+    client.update_csv(stored, FLOW, MONTHLY, end="2024-06")
+    assert client.update_csv(stored, FLOW, MONTHLY, end="2024-06").empty
+    assert pd.read_csv(stored)["time_period"].max() == "2024-06"
+
+
+def test_end_with_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that last_n counts back from ``end``, per series, and first_n from the start."""
+    service = PeriodIstat({"2024M8G1": "2024-06", "2026M12G2": "2026-10"})
+    client = period_client(monkeypatch, service)
+    last = client.data(FLOW, MONTHLY, end="2024-07", last_n=2)
+    assert last["time_period"].tolist() == ["2024-05", "2024-06", "2024-06", "2024-07"]
+    assert "lastNObservations" not in service.calls[-1][1]
+    both = client.data(FLOW, MONTHLY + "2026M12G2", end="2024", first_n=1, last_n=1)
+    assert both["time_period"].tolist() == ["2020-01", "2024-12"]
+    first = client.data(FLOW, MONTHLY + "2026M12G2", end="2024", first_n=2)
+    assert first["time_period"].tolist() == ["2020-01", "2020-02"]
+    assert service.calls[-1][1]["firstNObservations"] == "2"
+    client.data(FLOW, MONTHLY, last_n=2)
+    assert service.calls[-1][1] == {"lastNObservations": "2"}
+
+
+def test_end_keeps_rows_without_a_date(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """This function checks that a row with an unknown period label is kept, with a warning."""
+    service = PeriodIstat({"2026M12G2": "2026-10"})
+    service.extra = "IT1:151_874(1.0),M,IT,UNEM_R,Y,9,NA,2026M12G2,2024-X9,1.5,,,\n"
+    client = period_client(monkeypatch, service)
+    with caplog.at_level("WARNING", logger="istat"):
+        frame = client.data(FLOW, MONTHLY, end="2024", last_n=1)
+    assert frame["time_period"].tolist() == ["2024-12", "2024-X9"]
+    assert "Kept 1 rows" in caplog.text
+    assert "2024-X9" in caplog.text
 
 
 def test_writers(client: Istat, tmp_path: Path) -> None:

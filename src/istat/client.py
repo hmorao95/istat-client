@@ -76,7 +76,11 @@ from wrapkit.io import write_frame  # For the file writers
 from wrapkit.log import package_logger  # For the package logger
 
 from istat.exceptions import BotChallengeError, IstatError  # For the errors it raises
-from istat.frames import _to_tidy, _with_labels  # For tidy frames and label columns
+from istat.frames import (
+    _to_tidy,  # For the tidy shape
+    _until,  # For cutting an answer at the end bound
+    _with_labels,  # For the label columns
+)
 from istat.incremental import (
     _LOOKBACK_DAYS,  # For update_csv's default look-back
     _apply_update,  # For merging fetched rows into the CSV
@@ -85,6 +89,8 @@ from istat.incremental import (
     _lookback_start,  # For where a look-back re-fetch starts
     _no_wide,  # For refusing the wide shape in updates
     _numeric,  # For the value columns read as numbers
+    _stored_series,  # For the series an update already holds
+    _with_history,  # For adding the full history of new series
 )
 from istat.parsing import (
     _SOURCE,  # For the source name in parse errors
@@ -96,6 +102,7 @@ from istat.parsing import (
     _flow_ref,  # For the reference string in query paths
     _key,  # For normalising key strings
     _last_update,  # For reading the LAST_UPDATE annotation
+    _narrow_key,  # For asking for the new series alone
     _parse_dataflows,  # For reading the dataflow list
     _parse_structure,  # For reading structure messages
     _xml,  # For parsing SDMX-ML messages
@@ -669,6 +676,12 @@ class Istat(BaseClient):
         """
         This method runs one data query and returns the typed long frame.
 
+        Istat's ``endPeriod`` lets later periods through (a month, or a whole
+        year for a year bound), so the answer is cut at ``end`` here. The
+        service would count ``last_n`` back from those later periods, so with
+        an ``end`` it is not sent and the latest observations are picked
+        after the cut.
+
         Args:
             flow (str): The dataflow.
             key (KeySpec): The series key.
@@ -694,13 +707,14 @@ class Istat(BaseClient):
             raise ValueError(msg)
         firsts, lasts = _count(first_n, "first_n"), _count(last_n, "last_n")
         ref, text_key = self._target(flow, key)
+        count_here = hi is not None and last_n is not None
         params = [
             (name, value)
             for name, value in (
                 ("startPeriod", lo),
                 ("endPeriod", hi),
-                ("firstNObservations", firsts),
-                ("lastNObservations", lasts),
+                ("firstNObservations", None if count_here else firsts),
+                ("lastNObservations", None if count_here else lasts),
             )
             if value is not None
         ]
@@ -708,6 +722,8 @@ class Istat(BaseClient):
             f"data/{_flow_ref(ref)}/{text_key}", params, accept=_CSV, missing_ok=True
         )
         frame, dims = sdmx.typed_frame(body, source=_SOURCE, error=IstatError)
+        if hi is not None and not frame.empty:
+            frame = _until(frame, hi, first_n=first_n, last_n=last_n)
         if labels and not frame.empty:
             frame = _with_labels(frame, dims, self._structure(ref))
         _log.info("%s/%s: fetched %d rows", ref.id, text_key, len(frame))
@@ -778,7 +794,9 @@ class Istat(BaseClient):
 
         A query that matches nothing returns an empty frame. Both period
         bounds are inclusive; a coarser label covers its whole period
-        (``end="2024"`` includes 2024-Q4 and 2024-12).
+        (``end="2024"`` includes 2024-Q4 and 2024-12). Istat sends periods
+        after the end bound; they are left out here. A row whose period label
+        is not recognised has no ``date`` and is kept, with a logged warning.
 
         Each call is one request, counted against Istat's 5 a minute;
         ``labels=True`` or a mapping key adds one structure request the first
@@ -797,7 +815,7 @@ class Istat(BaseClient):
             first_n (int | None): At most this many observations per series,
                 counting from the first.
             last_n (int | None): At most this many observations per series,
-                counting back from the latest.
+                counting back from the latest (up to ``end``, if given).
             labels (bool): Add a ``<dimension>_label`` column (English) after
                 each dimension; costs the structure request.
             wide (bool): Return one column per series.
@@ -1010,15 +1028,19 @@ class Istat(BaseClient):
         earliest of the series' last stored dates. The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
-        and stored history is kept. An unchanged file is left untouched. An
+        and stored history is kept. A series that is not in the file yet,
+        such as the new edition of a dataflow with an ``EDITION`` dimension,
+        is fetched again from its first period, so it is stored whole. An
+        unchanged file is left untouched. An
         explicit ``start`` replaces the look-back. Use the same key and
         filters on every run. The update is wrapkit's ``update_frame``: the
         file is sorted by the key and has the same bytes on every run, and a
         stored file with other columns (labels switched on or off) raises
         ``wrapkit.incremental.SchemaChangeError``.
 
-        Each run is one request. To save it when nothing changed, check
-        :meth:`last_updated` first.
+        Each run is one request, plus one when the look-back finds new
+        series. To save it when nothing changed, check :meth:`last_updated`
+        first.
 
         Args:
             path (str | Path): CSV to create or update in place.
@@ -1038,8 +1060,21 @@ class Istat(BaseClient):
         _no_wide(kwargs)
         options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
         stored = path.exists() and path.stat().st_size > 0
-        if stored and options.get("start") is None:
+        lookback = stored and options.get("start") is None
+        if lookback:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
         long = self.data(flow, key, **options)
+        if lookback and options["start"] is not None and not long.empty:
+            known = _stored_series(path, sdmx.dimension_columns(long), tidy=tidy)
+            new = long[~long[sdmx.KEY].isin(known)]
+            if not new.empty:
+                _log.info(
+                    "%s: fetching the full history of %d new series",
+                    flow, new[sdmx.KEY].nunique(),
+                )  # fmt: skip
+                narrow = _narrow_key(self._target(flow, key)[1], new, long)
+                del options["start"]
+                whole = self.data(flow, narrow, **options)
+                long = _with_history(long, whole, known)
         fresh = _to_tidy(long) if tidy else long
         return _apply_update(path, fresh, tidy=tidy)
