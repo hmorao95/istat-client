@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Fixed
 
 - `end` is now really the last period returned. Istat's service sends later
@@ -42,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   - a stored file with other columns than the fresh rows (labels switched on
     or off, other attributes) raises `wrapkit.incremental.SchemaChangeError`
     instead of being merged into a mixed file.
-- Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
+- Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`).
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
   receives is now recorded with its time and hashes, and the client can record
   and replay snapshots; files written through `wrapkit.io.write_frame` are now
@@ -138,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite on trimmed Istat answers, one opt-in live test,
   Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/istat-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/istat-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/istat-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/istat-client/compare/b06b927140a7...v0.2.0
 [0.1.0]: https://github.com/hmorao95/istat-client/tree/b06b927140a7
