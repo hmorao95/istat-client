@@ -35,7 +35,7 @@ handles the service's habits for you:
   municipality); the client asks only for the codes with data.
 - **Builds keys** from a mapping of dimension values
   (`{"sex": ["1", "2"], "age": "Y15-74"}`) and checks every code. A raw key
-  string works too.
+  string works too, unchecked.
 - Returns data as a **typed long frame**, one row per series and observation,
   with every attribute; `labels=True` adds each dimension's English label.
   Period labels (`2026`, `2026-Q3`, `2026-10`) become dates at the period
@@ -116,16 +116,23 @@ istat.to_parquet("unemployment.parquet", FLOW, "M.IT.UNEM_R.Y.9.Y15-74.")
 istat.update_csv("unemployment.csv", FLOW, "M.IT.UNEM_R.Y.9.Y15-74.", tidy=True)
 ```
 
-A dataflow is named by its id (`151_874`), which belongs to the agency `IT1`,
-or as `IT1,151_874`, or `IT1,151_874,1.0` to pin a version. A key string goes
-out as a single request; a key given as a mapping, `labels=True`,
-`dimensions`, `codes`, `build_key` and `availability` need the dataflow's
-structure, fetched once per client (one request, which can take a minute).
+A dataflow is named by its id (`151_874`), which belongs to the agency `IT1`, or
+as `IT1,151_874`, or `IT1,151_874,1.0` to pin a version. A key string goes out
+as a single request; a key given as a mapping, `labels=True` (which only the
+long shape shows), `dimensions`, `codes`, `build_key` and `availability` need
+the dataflow's structure, fetched once per client (one request, which can take a
+minute). A client kept open across a release fetches it again when a mapping, or
+an answer to be labelled, has a code that it does not list, such as the new
+edition.
 
 In a key string an empty part is a wildcard and `+` joins alternatives:
 `M.IT.UNEM_R.Y.1+2.Y15-74.`; `all` (or no key) asks for every series. Codes
-are matched exactly; a mapping key is checked against the codes with data,
-with a hint when only the case differs.
+are matched exactly. In a mapping, a code that Istat does not list for the
+dataflow raises `ValueError`, with a hint when only the case differs. A code
+that Istat lists without data, such as the parent of other codes in a
+classification, is asked for all the same, and a warning is logged: its series
+may be missing from the answer. `codes()` and `dimensions()` leave such codes
+out.
 
 Many Istat dataflows have an `EDITION` dimension: each release is kept as its
 own series (`2026M12G2` is the release of 2 December 2026). Fix the edition
@@ -147,7 +154,10 @@ in the key for one vintage, or leave it empty for every release.
 
 `start` and `end` take the same labels (or a `datetime.date`); both are
 inclusive, and a coarser label covers its whole period: `end="2025"` includes
-2025-Q4 and 2025-12. `parse_period(label)` does the conversion on its own.
+2025-Q4 and 2025-12. A day may be written in any way that has one reading
+(`20261101`, `2026/11/01`, `13/11/2026`, a timestamp); `01/11/2026` has two and
+raises `ValueError`. An `end` in the year 9999 means no end.
+`parse_period(label)` converts one of the labels above on its own.
 
 Istat's service answers with periods after the end bound (a month too many, or
 a whole year for a year bound), so the client cuts every answer at `end`. A row
@@ -221,8 +231,10 @@ returns a `polars.DataFrame` in any shape.
   `labels` setting on every run: a file with other columns raises
   `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
 
-Each run is one request, or two when there are new series. To save it, check `last_updated()` first and run
-the update only when the dataflow changed since your last run:
+Each run is one request, or two when there are new series, plus the structure
+for a mapping key or `labels=True` (once per client). To save it, check
+`last_updated()` first and run the update only when the dataflow changed since
+your last run:
 
 ```python
 last_run = pd.Timestamp("2026-12-01", tz="UTC")  # kept by your script
@@ -295,7 +307,8 @@ uv run istat data 151_874 M.IT.UNEM_R.Y.9.Y15-74.2026M12G2 --last-n 1 --labels
 uv run istat update-csv unemployment.csv 151_874 M.IT.UNEM_R.Y.9.Y15-74. --start 2020 --tidy
 ```
 
-`--dims` takes `DIMENSION=CODE` pairs separated by `;`. Printed long frames
+`--dims` takes `DIMENSION=CODE` pairs separated by `;`, each dimension once;
+`+` joins several codes (`sex=1+2`). Printed long frames
 show the key, period, value, status, unit and multiplier; `--out` writes
 every column and picks the format from the suffix (`.csv`, `.xlsx`,
 `.parquet`, `.json`). Piped or redirected output is UTF-8. A failed command
