@@ -167,14 +167,18 @@ _CSV = "application/vnd.sdmx.data+csv;version=1.0.0"
 # The body of a 404 that means "the query matched nothing".
 _NO_RECORDS = "NoRecordsFound"
 
-# The end of a structure message: ``</message:Structure>``.
-_STRUCTURE_END = b":Structure>"
+# The end of a structure message. The prefix matters: the dataflow inside the
+# message has a ``<structure:Structure>`` element of its own.
+_STRUCTURE_END = b"</message:Structure>"
 
 # Bytes read at a time from an answer.
 _CHUNK = 1 << 16
 
 # Statuses a bot challenge or an address block may come with.
 _BLOCK_STATUSES = frozenset({403, 429, 503})
+
+# The last year a date can hold: as an end bound it means "no end".
+_LAST_YEAR = 9999
 
 # The first HTTP status that is an error.
 _FIRST_ERROR = 400
@@ -659,7 +663,9 @@ class Istat(BaseClient):
         """
         ref = _flow(flow)
         if isinstance(key, Mapping):
-            return ref, self.build_key(flow, key)
+            key = self.build_key(flow, key)
+        # _key also turns dots alone, which leave every dimension open, into
+        # "all": the path ".../data/FLOW/.." would lose the dataflow.
         return ref, _key(key) if key is not None else "all"
 
     def _fetch_long(
@@ -701,6 +707,8 @@ class Istat(BaseClient):
         """
         lo = sdmx.period_bound(start, "start")
         hi = sdmx.period_bound(end, "end")
+        if hi and parse_period(hi).year == _LAST_YEAR:
+            hi = None
         # The end covers its whole period: 2024-07 to 2024 is a valid range.
         if lo and hi and parse_period(lo) >= sdmx.period_after(hi):
             msg = f"start={start!r} is after end={end!r}."

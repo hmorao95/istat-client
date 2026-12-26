@@ -32,13 +32,18 @@ from tests.fakes import (
     FakeResponse,  # For fake streamed answers
     FakeSession,  # For the fake session
     PeriodIstat,  # For a service that honours the period bounds
+    first_dimensions,  # For dataflows with fewer dimensions
     load,  # For reading fixtures
     period_client,  # For a client on that service
+    recorded_client,  # For the addresses that are really sent
     session_client,  # For clients on a fake session
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator  # For the body chunks of a fake answer
     from pathlib import Path  # For the tmp_path type hints
+
+MONTHLY = "M.IT.UNEM_R.Y.9.NA."
 
 
 def test_dataflows_search_in_both_languages(client: Istat, fake: FakeIstat) -> None:
@@ -112,6 +117,25 @@ def test_client_build_key_checks_codes(client: Istat) -> None:
     assert client.build_key(FLOW) == "......"
 
 
+@pytest.mark.parametrize("count", range(1, 8))
+def test_open_mapping_keeps_the_dataflow_in_the_address(count: int) -> None:
+    """This function checks the address that is sent, for dataflows of one to seven dimensions."""
+    client, sent = recorded_client(first_dimensions(count))
+    everything: list[dict[str, Any]] = [{}, {"freq": None}, {"FREQ": ""}]
+    for key in everything:
+        client.data(FLOW, key)
+    client.data(FLOW, {"freq": "M"})
+    codes = ("M", "IT", "UNEM_R", "Y+N", "9", "Y15-74", "2026M12G2")
+    client.data(FLOW, {DIMS[count - 1]: codes[count - 1]})
+    dots = "." * (count - 1)
+    assert sent.paths[0].startswith(f"/availableconstraint/{REF}/all/all/all?")
+    assert sent.paths[1:] == [
+        *[f"/data/{REF}/all"] * len(everything),
+        f"/data/{REF}/M{dots}",
+        f"/data/{REF}/{dots}{codes[count - 1]}",
+    ]
+
+
 def test_availability(client: Istat, fake: FakeIstat) -> None:
     """This function checks that availability comes from the constraint and the update time from the dataflow."""
     avail = client.availability(FLOW)
@@ -133,6 +157,8 @@ def test_availability_missing(client: Istat, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(Istat, "_request", lambda *a, **k: text[:start] + text[end:])
     with pytest.raises(IstatError, match="no availability for IT1,151_874"):
         Istat().availability(FLOW)
+    counts = Istat().dimensions(FLOW).set_index("dimension")["codes"]
+    assert counts["AGE"] == 8  # without a constraint, the code list counts
 
 
 def test_last_updated(client: Istat, fake: FakeIstat) -> None:
@@ -303,6 +329,32 @@ def test_reading_stops_at_the_closing_tag() -> None:
         client_module._read(cast("requests.Response", resp), None)
 
 
+def test_structure_is_whole_wherever_a_chunk_ends() -> None:
+    """This function checks every split of a structure answer: its inner tags do not end it."""
+    body = load("structure_151_874.xml").encode("utf-8")
+
+    class Halves(FakeResponse):
+        """This class sends the body in two chunks that meet at ``cut``."""
+
+        cut = 0
+
+        def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+            """This method yields the two chunks."""
+            yield body[: self.cut]
+            yield body[self.cut :]
+
+    resp = Halves(200)
+    short = []
+    for cut in range(1, len(body)):
+        resp.cut = cut
+        read = client_module._read(
+            cast("requests.Response", resp), client_module._STRUCTURE_END
+        )
+        if read.rstrip() != body.rstrip():
+            short.append(cut)
+    assert not short
+
+
 def test_incomplete_body_raises() -> None:
     """This function checks that a connection lost before the message is complete is an error."""
     cut = FakeResponse(
@@ -464,9 +516,6 @@ def test_timeouts_and_retries_settings() -> None:
     assert session.calls[0]["timeout"] == (30.0, 60.0)
 
 
-MONTHLY = "M.IT.UNEM_R.Y.9.NA."
-
-
 @pytest.mark.parametrize(
     ("end", "last"),
     [
@@ -492,6 +541,24 @@ def test_end_is_the_last_period(
     day = pd.Timestamp(f"{last}-01")
     assert client.data(FLOW, MONTHLY, end=end, tidy=True)["date"].max() == day
     assert client.data(FLOW, MONTHLY, end=end, wide=True)["date"].max() == day
+
+
+@pytest.mark.parametrize("end", ["9999", "9999-12-31", "9999-Q4", dt.date.max])
+def test_the_year_9999_is_no_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: str | dt.date
+) -> None:
+    """This function checks that such an end works with a start, and on every update."""
+    service = PeriodIstat({"2026M12G2": "2026-10"})
+    client = period_client(monkeypatch, service)
+    assert len(client.data(FLOW, MONTHLY, start="2026", end=end)) == 10
+    assert service.calls[-1][1] == {"startPeriod": "2026"}
+    last = client.data(FLOW, MONTHLY, end=end, last_n=2)
+    assert last["time_period"].tolist() == ["2026-09", "2026-10"]
+    path = tmp_path / "a.csv"
+    assert len(client.update_csv(path, FLOW, MONTHLY, end=end)) == 82
+    assert client.update_csv(path, FLOW, MONTHLY, end=end).empty
+    service.editions["2026M12G2"] = "2026-11"
+    assert len(client.update_csv(path, FLOW, MONTHLY, end=end)) == 1
 
 
 def test_end_in_exports_and_updates(

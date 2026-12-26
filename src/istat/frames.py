@@ -36,9 +36,6 @@ _UNIT = "unit_meas"
 # The tidy shape's compared columns.
 _TIDY_VALUES = ("value", "unit")
 
-# The last year a date can hold: as an end bound it means "no end".
-_LAST_YEAR = 9999
-
 
 def _until(
     frame: pd.DataFrame,
@@ -74,9 +71,7 @@ def _until(
             "Kept %d rows whose period could not be compared with end=%s: %s",
             undated.sum(), end, ", ".join(labels[:5]),
         )  # fmt: skip
-    keep = ~undated
-    if sdmx.parse_period(end).year < _LAST_YEAR:
-        keep &= dates < sdmx.period_after(end)
+    keep = ~undated & (dates < sdmx.period_after(end))
     if last_n is not None:
         series = frame.loc[keep, _KEY]
         groups = series.groupby(series)

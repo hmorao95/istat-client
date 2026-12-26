@@ -10,17 +10,20 @@ fake ``requests.Session`` is put underneath it.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import io  # For the body of an adapter's answer
+import re  # For cutting codes out of the structure fixture
 from pathlib import Path  # For the fixtures folder
 from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
 import pandas as pd  # For the made-up months
-import requests  # For the session type named in the cast
+import requests  # For the session type, and the answers of the adapter
+from requests.adapters import BaseAdapter  # For seeing the address that is sent
 from wrapkit import sdmx  # For the end of a period
 
-from istat import Istat, IstatError  # For the client built on fakes and its error
+from istat import BASE_URL, Istat, IstatError  # For the client, its root and error
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator  # For the body chunk iterator hint
+    from collections.abc import Iterable, Iterator  # For code and chunk type hints
 
     import pytest  # For the monkeypatch type hint
 
@@ -36,6 +39,41 @@ DIMS = ["FREQ", "REF_AREA", "DATA_TYPE", "ADJUSTMENT", "SEX", "AGE", "EDITION"]
 def load(name: str) -> str:
     """This function reads one fixture as text."""
     return (FIXTURES / name).read_text("utf-8")
+
+
+def structure(*, lacks: Iterable[str] = (), no_data: Iterable[str] = ()) -> str:
+    """
+    This function returns the structure fixture with some codes changed.
+
+    ``lacks`` are left out altogether, as before the release that adds them;
+    ``no_data`` stay in their code list but not in the constraint, as Istat
+    lists the parents of the codes with data.
+    """
+    lacks = set(lacks)
+    text = load("structure_151_874.xml")
+    for code in lacks:
+        text = re.sub(
+            rf'<structure:Code id="{code}">.*?</structure:Code>',
+            "",
+            text,
+            flags=re.DOTALL,
+        )
+    for code in lacks | set(no_data):
+        text = text.replace(f"<common:Value>{code}</common:Value>", "")
+    return text
+
+
+def first_dimensions(count: int) -> str:
+    """This function returns the structure fixture cut to its first dimensions."""
+    text = load("structure_151_874.xml")
+    for dim in DIMS[count:]:
+        text = re.sub(
+            rf'<structure:Dimension id="{dim}".*?</structure:Dimension>',
+            "",
+            text,
+            flags=re.DOTALL,
+        )
+    return text
 
 
 class FakeIstat:
@@ -179,6 +217,60 @@ class PeriodIstat:
             ]
         head = ",".join(["DATAFLOW", *DIMS, "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"])
         return "\n".join([f"{head},UNIT_MEAS,UNIT_MULT", *rows]) + "\n" + self.extra
+
+
+class ReleaseIstat(PeriodIstat):
+    """This class is a :class:`PeriodIstat` whose structure lists the editions released so far."""
+
+    age = "Y15-74"
+    broken = False
+
+    def structure_calls(self) -> int:
+        """This method returns how many structure requests came in."""
+        return sum(path.startswith("availableconstraint/") for path, _ in self.calls)
+
+    def request(self, path: str, params: Any = (), **_: Any) -> str:
+        """This method answers a structure or data request."""
+        if path.startswith("availableconstraint/"):
+            self.calls.append((path, dict(params)))
+            if self.broken:
+                msg = "Istat API error (HTTP 500)"
+                raise IstatError(msg)
+            released = {"2026M10G1", "2026M10G29", "2026M12G2"} & set(self.editions)
+            return structure(lacks={"2026M10G1", "2026M10G29", "2026M12G2"} - released)
+        return super().request(path, params).replace(",NA,", f",{self.age},")
+
+
+class Recorder(BaseAdapter):
+    """This class is a transport that records each address as ``requests`` sends it."""
+
+    def __init__(self, xml: str) -> None:
+        """This method sets up the transport; ``xml`` answers structure requests."""
+        super().__init__()
+        self.xml = xml
+        self.paths: list[str] = []
+
+    def send(self, request: requests.PreparedRequest, *_: Any, **__: Any) -> Any:
+        """This method answers a structure request, and any other with "no records"."""
+        url = request.url or ""
+        self.paths.append(url.removeprefix(BASE_URL))
+        found = "/availableconstraint/" in url
+        answer = requests.Response()
+        answer.request, answer.url = request, url
+        answer.status_code = 200 if found else 404
+        answer.raw = io.BytesIO((self.xml if found else "NoRecordsFound").encode())
+        return answer
+
+    def close(self) -> None:
+        """This method has nothing to close."""
+
+
+def recorded_client(xml: str) -> tuple[Istat, Recorder]:
+    """This function returns a client on a real session, and the transport under it."""
+    recorder = Recorder(xml)
+    session = requests.Session()
+    session.mount("https://", recorder)
+    return Istat(session=session), recorder
 
 
 def period_client(monkeypatch: pytest.MonkeyPatch, service: PeriodIstat) -> Istat:
