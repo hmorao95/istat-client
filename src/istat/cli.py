@@ -360,7 +360,7 @@ class _Cli:
             end (str | None): Inclusive last period.
             dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates; every 365 are one calendar year.
             tidy (bool): Keep the CSV in the tidy long shape.
 
         Returns:

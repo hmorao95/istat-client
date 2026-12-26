@@ -218,8 +218,9 @@ returns a `polars.DataFrame` in any shape.
 - The first run writes the full extract (from `start`, if given).
 - Later runs re-fetch a look-back window. It starts `lookback_days` (730 by
   default) before the earliest of the series' last stored dates, so a series
-  that lags the others is re-read too. Pass `start` to choose the window
-  yourself.
+  that lags the others is re-read too; every 365 days are one calendar year. In
+  a file whose dates run into the future (projections) it counts back from today.
+  Pass `start` to choose the window yourself.
 - A series the file does not hold yet, such as the new `EDITION` that comes
   with a release, is fetched again from its first period (one more request for
   all the new series together), so it is stored with its full history. With an

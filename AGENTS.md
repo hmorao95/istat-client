@@ -182,7 +182,10 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   - `format=jsondata` works (SDMX-JSON 2.0); unused.
   - **`endPeriod` lets later periods through** (seen on 23 December 2026, one
     monthly dataflow): `2024` answers to 2025-12; `2024-06`, `2024-Q2` and
-    `2024-06-30` answer to 2024-07. `startPeriod` was exact. The client cuts
+    `2024-06-30` answer to 2024-07. `startPeriod` was exact, and a period that
+    starts before it is left out: `2021-11-15` began at 2022-Q1 (quarterly
+    dataflow, 25 December 2026), so the look-back goes back by calendar years
+    (`_lookback_start`). The client cuts
     the answer (`_until`) and, with an end, counts `last_n` itself.
   - `startPeriod` (`2026-08`) and `lastNObservations` work. Rows come
     unsorted (latest first with `lastNObservations`); the client sorts by

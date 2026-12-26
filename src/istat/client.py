@@ -1097,7 +1097,8 @@ class Istat(BaseClient):
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the
-        earliest of the series' last stored dates. The rows are upserted on
+        earliest of the series' last stored dates, or before today when that
+        date is still to come (projections). The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. A series that is not in the file yet,
@@ -1119,7 +1120,7 @@ class Istat(BaseClient):
             flow (str): The dataflow.
             key (KeySpec): The key.
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates; every 365 are one calendar year.
             **kwargs (Any): Further :meth:`data` arguments (``start``,
                 ``end``, ``tidy``, ``labels``, ...); not ``wide``.
 

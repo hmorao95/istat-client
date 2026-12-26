@@ -57,6 +57,17 @@ All of these faults are in every release so far.
   as other codes without data do, and the message names all of them in the
   dimension. **A call or an update whose mapping holds such a code stops until
   the code is taken out. Stored files need no repair.**
+- The look-back of `update_csv` goes back by calendar years: every 365 days are
+  one. When it crossed a 29 February it started one day late, and Istat leaves
+  out a period that starts before the day asked for. For annual data that end in
+  2025 the request started on 2 January 2023, so a revision of 2023 was missed;
+  for quarterly and monthly data it was the oldest quarter or month of the two
+  years. In a file whose dates run into the future (projections) the look-back
+  counts from today, no longer from the last of those dates, which left the years
+  before unread. **Files to repair: the next `update_csv` reads the period again.
+  A file that has gone on to the next year since needs one run with an earlier
+  `start`, such as `start="2023"`, and one of projections a run with the first
+  year projected as `start`.**
 - An `end` in the year 9999 (`"9999-12-31"`, `"9999"`) works together with a
   `start`, and so on every run of `update_csv`: the second run failed with an
   `OverflowError`. It means no end, and none is sent to Istat.

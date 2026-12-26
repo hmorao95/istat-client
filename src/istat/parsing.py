@@ -179,8 +179,8 @@ def _bound(value: str | dt.date | None, name: str) -> str | None:
         ValueError: If the text can mean two days, such as ``01/11/2026``, or
             is no period at all.
     """
-    if value is pd.NaT:
-        value = "NaT"  # a date to Python, but no day
+    if isinstance(value, dt.date) and pd.isna(value):
+        value = "NaT"  # pandas' missing date is a date to Python
     text = "" if isinstance(value, dt.date) else str(value).strip().upper()
     readings: list[tuple[str, str, str]] = []
     if m := _YEAR_FIRST.match(text):

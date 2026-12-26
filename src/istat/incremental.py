@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 # The package logger (the same one the client logs to).
 _log = package_logger("istat")
 
-# Days re-fetched before the earliest last stored date on an update.
+# Days re-fetched before the earliest last stored date on an update; every 365
+# count as one calendar year (see _lookback_start).
 _LOOKBACK_DAYS = 730
 
 
@@ -45,7 +46,11 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
 
     Each series' last stored date is found (by ``key`` in the long shape, by
     the dimensions in the tidy one); the earliest of them, less ``days``, is
-    the start, so a series that lags the others is re-read too.
+    the start, so a series that lags the others is re-read too. Dates to come
+    (projections) count as today. Every 365 days go back one calendar year:
+    Istat leaves out a period that starts before the day asked for, so 730
+    days before 2025-01-01 (2 January 2023, as 2024 was a leap year) would
+    leave out the year 2023.
 
     Args:
         path (Path): The stored CSV (it exists and is not empty).
@@ -75,7 +80,9 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     last = dates.groupby([stored[c].fillna("") for c in series]).max().dropna()
     if last.empty:
         return None
-    return (last.min() - pd.Timedelta(days=days)).date()
+    latest = min(last.min(), pd.Timestamp.now().normalize())
+    years, rest = divmod(int(days), 365)
+    return (latest - pd.DateOffset(years=years, days=rest)).date()
 
 
 def _stored_series(path: Path, dims: Sequence[str], *, tidy: bool) -> set[str]:
