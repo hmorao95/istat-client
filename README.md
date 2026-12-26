@@ -371,7 +371,7 @@ set in `.python-version` (uv downloads it if needed).
 
 If you use this wrapper, please cite it (see `CITATION.cff` in the source distribution):
 
-> Morão, H. (2026). *istat-client* (v0.3.0) [Software].
+> Morão, H. (2026). *istat-client* (v0.4.0) [Software].
 > https://github.com/hmorao95/istat-client
 
 Please also credit the data as Istat asks (below).

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Fixed
 
 All of these faults are in every release so far.
@@ -226,7 +228,8 @@ All of these faults are in every release so far.
 - Network-mocked test suite on trimmed Istat answers, one opt-in live test,
   Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/istat-client/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hmorao95/istat-client/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hmorao95/istat-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hmorao95/istat-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/istat-client/compare/b06b927140a7...v0.2.0
 [0.1.0]: https://github.com/hmorao95/istat-client/tree/b06b927140a7
