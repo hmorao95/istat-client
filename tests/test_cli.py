@@ -136,6 +136,21 @@ def test_dims_parsing() -> None:
         cli_module._dims("SEX")
 
 
+@pytest.mark.parametrize("dims", ["SEX=1;SEX=2", "SEX=1; sex = 2", "SEX=1;AGE=;sEx=2"])
+def test_dims_name_given_twice(
+    cli: Any, fake: FakeIstat, capsys: pytest.CaptureFixture[str], dims: str
+) -> None:
+    """This function checks that a repeated name is refused, with the form for several codes."""
+    with pytest.raises(SystemExit) as excinfo:
+        cli_module.main(["data", FLOW, "--dims", dims])
+    assert excinfo.value.code == 1
+    message = capsys.readouterr().err
+    assert "Error: --dims names " in message
+    assert "twice; join the codes with '+': " in message
+    assert "=1+2" in message
+    assert not fake.calls
+
+
 def test_main_turns_errors_into_exit_code(
     cli: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:

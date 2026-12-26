@@ -7,6 +7,7 @@ import datetime as dt  # For a date bound
 import json  # For reading the JSON output
 from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
+import numpy as np  # For a NumPy date
 import pandas as pd  # For checking frames
 import polars as pl  # For checking the polars output
 import pytest  # For fixtures and raises checks
@@ -326,6 +327,57 @@ def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
     assert fake.data_calls()[-1][0] == f"data/{REF}/{KEY}"
     client.data("IT1,151_874,1.0")
     assert fake.data_calls()[-1][0] == "data/IT1,151_874,1.0/all"
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [
+        ("2026", "2026"),
+        ("2026-s1", "2026-S1"),
+        ("2026-Q3", "2026-Q3"),
+        ("2026-10", "2026-10"),
+        ("2026-M10", "2026-M10"),
+        ("2026-W44", "2026-W44"),
+        ("2026-11-01", "2026-11-01"),
+        ("20261101", "2026-11-01"),
+        ("2026/11/1", "2026-11-01"),
+        ("2026-11-01T00:00:00Z", "2026-11-01"),
+        ("2026-11-01 09:30", "2026-11-01"),
+        ("13/11/2026", "2026-11-13"),
+        ("11-13-2026", "2026-11-13"),
+        ("5/5/2026", "2026-05-05"),
+        (dt.date(2026, 11, 1), "2026-11-01"),
+        (pd.Timestamp("2026-11-01 09:30", tz="Europe/Rome"), "2026-11-01"),
+        (np.datetime64("2026-11-01", "ns"), "2026-11-01"),
+    ],
+)
+def test_bounds_with_one_reading(
+    client: Istat, fake: FakeIstat, given: Any, sent: str
+) -> None:
+    """This function checks that Istat's labels go out as given and other days in ISO form."""
+    client.data(FLOW, KEY, start=given)
+    assert fake.data_calls()[-1][1] == {"startPeriod": sent}
+
+
+@pytest.mark.parametrize("day", ["01/11/2026", "11-01-2026", "1.11.2026"])
+def test_day_with_two_readings_is_refused(
+    client: Istat, fake: FakeIstat, day: str
+) -> None:
+    """This function checks that the message names both days and nothing is sent."""
+    with pytest.raises(
+        ValueError, match=r"^end='.*' can mean 2026-01-11 or 2026-11-01"
+    ):
+        client.data(FLOW, KEY, end=day)
+    assert not fake.calls
+
+
+@pytest.mark.parametrize(
+    "text", ["31/11/2026", "2026/13/01", "2026111", "01/11/26", "2026-11-01 Rome", "2026-02-30"]
+)  # fmt: skip
+def test_bound_that_is_no_period(client: Istat, text: str) -> None:
+    """This function checks that anything else is refused with the forms to use."""
+    with pytest.raises(ValueError, match="is not a period; use 2024"):
+        client.data(FLOW, KEY, start=text)
 
 
 def test_data_argument_errors(client: Istat) -> None:

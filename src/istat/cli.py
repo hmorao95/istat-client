@@ -92,7 +92,8 @@ def _dims(value: str | None) -> dict[str, str] | None:
         dict[str, str] | None: Dimension id to its key part, or ``None``.
 
     Raises:
-        ValueError: If a pair has no ``=``.
+        ValueError: If a pair has no ``=``, or a name comes twice (in any
+            case, as the client reads them).
     """
     if value is None:
         return None
@@ -104,7 +105,13 @@ def _dims(value: str | None) -> dict[str, str] | None:
         if not sep:
             msg = f"--dims takes DIMENSION=CODE pairs separated by ';', got {part!r}."
             raise ValueError(msg)
-        pairs[name.strip()] = codes.strip()
+        name, codes = name.strip(), codes.strip()
+        for earlier, first in pairs.items():
+            if earlier.upper() == name.upper():
+                both = "+".join(c for c in dict.fromkeys((first, codes)) if c)
+                msg = f"--dims names {name!r} twice; join the codes with '+': {name}={both}"
+                raise ValueError(msg)
+        pairs[name] = codes
     return pairs
 
 

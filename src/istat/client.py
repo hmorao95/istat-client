@@ -96,6 +96,7 @@ from istat.parsing import (
     _NAMED,  # For how many codes a log message names
     _SOURCE,  # For the source name in parse errors
     AGENCY,  # For the agency in the dataflow list path
+    _bound,  # For checking the start and end bounds
     _check_codes,  # For checking key codes against the codes with data
     _codes_with_data,  # For listing and counting the codes with data
     _count,  # For checking first_n and last_n
@@ -763,8 +764,8 @@ class Istat(BaseClient):
         Raises:
             ValueError: For a bad bound, a start after the end or a bad count.
         """
-        lo = sdmx.period_bound(start, "start")
-        hi = sdmx.period_bound(end, "end")
+        lo = _bound(start, "start")
+        hi = _bound(end, "end")
         if hi and parse_period(hi).year == _LAST_YEAR:
             hi = None
         # The end covers its whole period: 2024-07 to 2024 is a valid range.
