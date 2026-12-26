@@ -16,14 +16,19 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the dataflow list's frame type
 from wrapkit import sdmx  # For the shared SDMX parsers
+from wrapkit.log import package_logger  # For the package logger
 
 from istat.exceptions import IstatError  # For the error raised on bad input
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
     import xml.etree.ElementTree as ET  # For the XML element type hints
+    from collections.abc import Iterable  # For the type hint of the codes looked up
 
 __all__ = ["AGENCY", "Availability", "KeySpec", "build_key", "parse_period"]
+
+# The package logger (the same one the client logs to).
+_log = package_logger("istat")
 
 #: The agency that maintains every IstatData dataflow.
 AGENCY = "IT1"
@@ -53,6 +58,9 @@ _KEY_EXAMPLE = "M.IT.UNEM_R.Y.9.Y15-74."
 # The longest key built from a list of codes: IIS, which serves IstatData,
 # refuses a path segment over 260 characters by default.
 _MAX_KEY = 250
+
+# Codes named in one log message.
+_NAMED = 10
 
 # SDMX-ML 2.1 namespaces, for the parts wrapkit does not read.
 _NS = {
@@ -283,32 +291,97 @@ def _find_dimension(spec: sdmx.Structure, name: str) -> sdmx.Component:
     return found
 
 
+def _codes_with_data(spec: sdmx.Structure, dim: sdmx.Component) -> dict[str, str]:
+    """
+    This function returns a dimension's codes with data, and their names.
+
+    The code list Istat sends also holds the parents of the codes with data;
+    the constraint names only the codes with data themselves.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        dim (sdmx.Component): One of its dimensions.
+
+    Returns:
+        dict[str, str]: Code to name, in the list's order; the whole list
+        when the constraint does not name the dimension.
+    """
+    listing = spec.codelists.get(dim.codelist, {}) if dim.codelist else {}
+    named = spec.availability.codes.get(dim.id) if spec.availability else None
+    if named is None:
+        return dict(listing)
+    with_data = set(named)
+    return {code: name for code, name in listing.items() if code in with_data}
+
+
+def _unlisted(
+    spec: sdmx.Structure, codes: Mapping[str, Iterable[str]]
+) -> set[tuple[str, str]]:
+    """
+    This function returns the codes that a structure does not list.
+
+    A release can add codes, such as an edition, so these are the codes that
+    a structure read before it lacks. A code that differs from a listed one
+    only in its case is no such code.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        codes (Mapping[str, Iterable[str]]): Dimension id, in lower case, to
+            codes. A dimension without a code list is passed over.
+
+    Returns:
+        set[tuple[str, str]]: Dimension id and code of each.
+    """
+    found: set[tuple[str, str]] = set()
+    for dim in spec.dimensions:
+        listing = spec.codelists.get(dim.codelist) if dim.codelist else None
+        if listing:
+            known = {"", *(code.lower() for code in listing)}
+            asked = codes.get(dim.id.lower(), ())
+            found |= {(dim.id, code) for code in asked if code.lower() not in known}
+    return found
+
+
 def _check_codes(spec: sdmx.Structure, key: str) -> None:
     """
     This function checks every code of a key against its dimension's codes with data.
+
+    A code that Istat lists without data (a parent in a hierarchy) is only
+    named in a warning: the constraint says so, not the data.
 
     Args:
         spec (sdmx.Structure): The structure.
         key (str): The key, one part per dimension.
 
     Raises:
-        ValueError: If a code has no data in its dimension (with a hint when
-            only its case differs).
+        ValueError: If a code is not in its dimension's code list (with a
+            hint when only its case differs).
     """
     for dim, part in zip(spec.dimensions, key.split("."), strict=True):
         listing = spec.codelists.get(dim.codelist) if dim.codelist else None
         if not listing:
             continue
-        for code in filter(None, part.split("+")):
+        asked = [code for code in part.split("+") if code]
+        for code in asked:
             if code in listing:
                 continue
             close = [c for c in listing if c.lower() == code.lower()]
             hint = f" Did you mean {close[0]!r}?" if close else ""
             msg = (
                 f"{code!r} is not a code with data in {spec.flow.id}'s "
-                f"{dim.id}.{hint} See codes({spec.flow.id!r}, {dim.id!r})."
+                f"{dim.id}.{hint} See codes({spec.flow.id!r}, {dim.id!r}). "
+                "A key given as text is not checked."
             )
             raise ValueError(msg)
+        with_data = _codes_with_data(spec, dim)
+        if empty := [code for code in asked if code not in with_data]:
+            _log.warning(
+                "%s: Istat lists no data for %d of the codes asked for in %s: %s. "
+                "Their series may be missing from the answer; codes(%r, %r) gives "
+                "the codes with data.",
+                spec.flow.id, len(empty), dim.id, ", ".join(empty[:_NAMED]),
+                spec.flow.id, dim.id,
+            )  # fmt: skip
 
 
 def _count(value: int | None, name: str) -> str | None:

@@ -8,13 +8,14 @@ import pandas as pd  # For reading the stored CSV
 import pytest  # For raises and approx checks
 from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
-from istat import incremental  # For the helpers under test
+from istat import IstatError, incremental  # For the error and the helpers under test
 from tests.fakes import (
     FLOW,  # For the test dataflow
     KEY,  # For the test series key
     LAST2,  # For a second series key
     FakeIstat,  # For the fake service type
     PeriodIstat,  # For a service that honours the period bounds
+    ReleaseIstat,  # For a service whose releases add an edition
     period_client,  # For a client on that service
 )
 
@@ -138,6 +139,35 @@ def test_update_csv_new_series_keep_the_other_filters(
     changed = client.update_csv(path, FLOW, key, start="2023", end="2024")
     assert len(changed) == 24
     assert len(service.calls) == calls + 1
+
+
+def test_update_csv_labels_an_edition_released_since(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that one client kept open across a release stores the new labels."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    path = tmp_path / "unemployment.csv"
+    key = "M.IT.UNEM_R.Y.9.Y15-74."
+    client.update_csv(path, FLOW, key, labels=True)
+    written = path.read_bytes()
+    service.editions["2026M12G2"] = "2026-10"
+    service.broken = True
+    with pytest.raises(IstatError, match="HTTP 500"):
+        client.update_csv(path, FLOW, key, labels=True)
+    assert path.read_bytes() == written
+    service.broken = False
+    calls = len(service.calls)
+    assert len(client.update_csv(path, FLOW, key, labels=True)) == 82
+    assert len(service.calls) == calls + 3  # window, structure, full history
+    labels = {"2026M10G1": "01-Oct-2026", "2026M12G2": "02-Dec-2026"}
+    stored = pd.read_csv(path, dtype=str)
+    assert stored["edition_label"].eq(stored["edition"].map(labels)).all()
+    assert client.update_csv(path, FLOW, key, labels=True).empty
+    assert len(service.calls) == calls + 4
+    fresh = tmp_path / "fresh.csv"
+    period_client(monkeypatch, service).update_csv(fresh, FLOW, key, labels=True)
+    assert fresh.read_bytes() == path.read_bytes()
 
 
 def test_with_history() -> None:

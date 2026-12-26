@@ -32,11 +32,13 @@ from tests.fakes import (
     FakeResponse,  # For fake streamed answers
     FakeSession,  # For the fake session
     PeriodIstat,  # For a service that honours the period bounds
+    ReleaseIstat,  # For a service whose releases add an edition
     first_dimensions,  # For dataflows with fewer dimensions
     load,  # For reading fixtures
     period_client,  # For a client on that service
     recorded_client,  # For the addresses that are really sent
     session_client,  # For clients on a fake session
+    structure,  # For structures with other codes
 )
 
 if TYPE_CHECKING:
@@ -115,6 +117,57 @@ def test_client_build_key_checks_codes(client: Istat) -> None:
     with pytest.raises(ValueError, match="Unknown dimension"):
         client.build_key(FLOW, {"region": "IT"})
     assert client.build_key(FLOW) == "......"
+
+
+def test_code_without_data_is_asked_for_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a listed code without data is named, not refused, and not counted."""
+    client, sent = recorded_client(structure(no_data=["Y15-24", "Y50-74"]))
+    counts = client.dimensions(FLOW).set_index("dimension")["codes"]
+    assert counts["AGE"] == len(client.codes(FLOW, "age")) == 6
+    assert counts["SEX"] == 3
+    with caplog.at_level("WARNING", logger="istat"):
+        assert client.data(FLOW, {"age": "Y15-24+Y15-74", "sex": "9"}).empty
+    assert sent.paths[1:] == [f"/data/{REF}/....9.Y15-24+Y15-74."]
+    assert len(caplog.messages) == 1
+    assert "no data for 1 of the codes asked for in AGE: Y15-24. " in caplog.text
+    caplog.clear()
+    assert client.build_key(FLOW, {"age": "Y15-74", "sex": ["1", "2"]})
+    assert not caplog.messages
+
+
+def test_dimension_the_constraint_does_not_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that without a word from the constraint, the code list counts."""
+    client, _ = recorded_client(structure(no_data=["1", "2", "9"]))
+    assert "SEX" not in client.availability(FLOW).codes
+    assert client.dimensions(FLOW).set_index("dimension").loc["SEX", "codes"] == 3
+    assert client.build_key(FLOW, {"sex": "1"}) == "....1.."
+    assert not caplog.messages
+
+
+def test_mapping_may_name_an_edition_released_since(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a remembered structure is read again before a code is refused."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    with pytest.raises(ValueError, match=r"'2026M12G2' is not a code with data"):
+        client.data(FLOW, {"edition": "2026M12G2"})
+    assert len(service.calls) == 1  # the structure was new: nothing to read again
+    service.editions["2026M12G2"] = "2026-10"
+    assert len(client.data(FLOW, {"edition": "2026M12G2"})) == 82
+    assert len(service.calls) == 3
+    client.data(FLOW, {"edition": "2026M12G2"})
+    assert len(service.calls) == 4
+    with pytest.raises(ValueError, match="Did you mean '2026M12G2'"):
+        client.build_key(FLOW, {"edition": "2026m12g2"})
+    assert len(service.calls) == 4  # the other spelling is known: no request
+    with pytest.raises(ValueError, match="A key given as text is not checked"):
+        client.build_key(FLOW, {"edition": "2027M1G7"})
+    assert len(service.calls) == 5
 
 
 @pytest.mark.parametrize("count", range(1, 8))
@@ -198,6 +251,62 @@ def test_data_labels(client: Istat, fake: FakeIstat) -> None:
     assert frame["edition_label"].notna().all()
     assert [c[0].split("/")[0] for c in fake.calls] == ["data", "availableconstraint"]
     assert client.data(FLOW, "X.X.X.X.X.X.X", labels=True).empty
+
+
+def test_labels_of_an_edition_released_since(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a client kept open across a release reads the labels again, once."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    client.data(FLOW, MONTHLY, labels=True)
+    assert len(service.calls) == 2
+    service.editions["2026M12G2"] = "2026-10"
+    for requests_so_far in (4, 5, 6):  # data and structure, then data alone
+        frame = client.data(FLOW, MONTHLY, labels=True)
+        assert frame.groupby("edition")["edition_label"].first().to_dict() == {
+            "2026M10G1": "01-Oct-2026",
+            "2026M12G2": "02-Dec-2026",
+        }
+        assert frame["edition_label"].notna().all()
+        assert len(service.calls) == requests_so_far
+
+
+@pytest.mark.parametrize("tidy", [True, False])
+def test_shapes_without_labels_do_not_look_them_up(
+    client: Istat, fake: FakeIstat, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that labels=True costs no request in the tidy and wide shapes."""
+    plain = client.data(FLOW, KEY, tidy=tidy, wide=not tidy)
+    asked = client.data(FLOW, KEY, tidy=tidy, wide=not tidy, labels=True)
+    pd.testing.assert_frame_equal(asked, plain)
+    if tidy:
+        client.update_csv(tmp_path / "a.csv", FLOW, KEY, tidy=True, labels=True)
+    assert fake.calls == fake.data_calls()
+
+
+@pytest.mark.parametrize("key", [MONTHLY, {"sex": "9"}])
+def test_code_that_never_has_a_label(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    key: str | dict[str, str],
+) -> None:
+    """This function checks that such a code costs one request at most, and is named in the log."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    service.age = "NA"
+    client = period_client(monkeypatch, service)
+    with caplog.at_level("WARNING", logger="istat"):
+        frame = client.data(FLOW, key, labels=True)
+    assert frame["age_label"].isna().all()
+    assert "no label for AGE NA" in caplog.text
+    assert service.structure_calls() == 1  # read for this very answer
+    client.data(FLOW, key, labels=True)
+    assert service.structure_calls() == 1
+    other = period_client(monkeypatch, service)
+    other.dimensions(FLOW)
+    for _ in range(3):
+        other.data(FLOW, key, labels=True)
+    assert service.structure_calls() == 1 + 2  # remembered, so read again once
 
 
 def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
