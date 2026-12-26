@@ -85,6 +85,7 @@ class FakeIstat:
             f"data/{REF}/{KEY}": "data_unemployment.csv",
             f"data/{REF}/{LAST2}": "data_last2.csv",
         }
+        self.structure = load("structure_151_874.xml")
         self.revised = False
         self.calls: list[tuple[str, dict[str, str], str | None]] = []
 
@@ -106,7 +107,7 @@ class FakeIstat:
         if path == "dataflow/IT1/all/latest":
             return load("dataflows_stubs.xml")
         if path.startswith(f"availableconstraint/{REF}/"):
-            return load("structure_151_874.xml")
+            return self.structure
         if path == f"dataflow/IT1/{FLOW}/latest":
             return load("dataflow_151_874.xml")
         if path in self.data:

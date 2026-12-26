@@ -586,11 +586,11 @@ class Istat(BaseClient):
 
         Reads the dimension order from the dataflow's structure (one request,
         then remembered) and checks every code against the codes with data;
-        see :func:`build_key`. A code the remembered structure lacks may have
-        come with a release since, so the structure is read again before the
-        code is refused with a ``ValueError``. A code that Istat lists
-        without data, such as the parent of other codes, is accepted and
-        named in a logged warning.
+        see :func:`build_key`. A code without data, which can be one that
+        Istat lists (the parent of other codes), is refused with a
+        ``ValueError``. A structure remembered from an earlier call is read
+        again before that, once for all the codes: a release may have added
+        data for them.
 
         Args:
             flow (str): The dataflow.
@@ -608,7 +608,7 @@ class Istat(BaseClient):
         key = build_key(dims, values or {})
         parts = (part.split("+") for part in key.split("."))
         asked = dict(zip((d.lower() for d in dims), parts, strict=True))
-        if spec is remembered and _unlisted(spec, asked):
+        if spec is remembered and _unlisted(spec, asked, with_data=True):
             spec = self._structure(ref, again=True)
         _check_codes(spec, key)
         return key
@@ -696,8 +696,9 @@ class Istat(BaseClient):
 
         A structure remembered from an earlier call lacks what a release has
         added since, such as the new edition. It is read again when the
-        answer holds a code it does not list, once for each such code. A code
-        that has no label in a structure just read is named in a warning.
+        answer holds codes it does not list: once, however many they are, and
+        not again for the same codes. Codes that have no label in a structure
+        just read are named in a warning.
 
         Args:
             ref (sdmx.FlowRef): The dataflow.

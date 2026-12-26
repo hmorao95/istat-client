@@ -121,18 +121,18 @@ as `IT1,151_874`, or `IT1,151_874,1.0` to pin a version. A key string goes out
 as a single request; a key given as a mapping, `labels=True` (which only the
 long shape shows), `dimensions`, `codes`, `build_key` and `availability` need
 the dataflow's structure, fetched once per client (one request, which can take a
-minute). A client kept open across a release fetches it again when a mapping, or
-an answer to be labelled, has a code that it does not list, such as the new
-edition.
+minute). A client kept open across a release fetches it again when a mapping has
+a code without data in it, or an answer to be labelled a code that it does not
+list, such as the new edition: one more request for the call, however many codes
+there are.
 
 In a key string an empty part is a wildcard and `+` joins alternatives:
 `M.IT.UNEM_R.Y.1+2.Y15-74.`; `all` (or no key) asks for every series. Codes
-are matched exactly. In a mapping, a code that Istat does not list for the
-dataflow raises `ValueError`, with a hint when only the case differs. A code
-that Istat lists without data, such as the parent of other codes in a
-classification, is asked for all the same, and a warning is logged: its series
-may be missing from the answer. `codes()` and `dimensions()` leave such codes
-out.
+are matched exactly. The codes of a mapping are checked against the codes with
+data: any other raises `ValueError`, with a hint when only the case differs. This
+includes the codes that Istat lists without data, such as the parent of other
+codes in a classification, since the answer would lack them without a word.
+`codes()` and `dimensions()` leave them out.
 
 Many Istat dataflows have an `EDITION` dimension: each release is kept as its
 own series (`2026M12G2` is the release of 2 December 2026). Fix the edition

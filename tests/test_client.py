@@ -120,33 +120,46 @@ def test_client_build_key_checks_codes(client: Istat) -> None:
     assert client.build_key(FLOW) == "......"
 
 
-def test_code_without_data_is_asked_for_with_a_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """This function checks that a listed code without data is named, not refused, and not counted."""
+def test_code_without_data_is_refused() -> None:
+    """This function checks that listed codes without data are not counted, and refused by name."""
     client, sent = recorded_client(structure(no_data=["Y15-24", "Y50-74"]))
     counts = client.dimensions(FLOW).set_index("dimension")["codes"]
     assert counts["AGE"] == len(client.codes(FLOW, "age")) == 6
     assert counts["SEX"] == 3
-    with caplog.at_level("WARNING", logger="istat"):
-        assert client.data(FLOW, {"age": "Y15-24+Y15-74", "sex": "9"}).empty
-    assert sent.paths[1:] == [f"/data/{REF}/....9.Y15-24+Y15-74."]
-    assert len(caplog.messages) == 1
-    assert "no data for 1 of the codes asked for in AGE: Y15-24. " in caplog.text
-    caplog.clear()
     assert client.build_key(FLOW, {"age": "Y15-74", "sex": ["1", "2"]})
-    assert not caplog.messages
+    for ages, message in {
+        "Y15-24+Y15-74": r"^'Y15-24' is not a code with data in 151_874's AGE\. "
+        r"Istat lists 'Y15-24' without data\. See codes\('151_874', 'AGE'\)\.",
+        "Y1+Y50-74+Y15-24+y15-74": r"^'Y1', 'Y50-74', 'Y15-24', 'y15-74' are not codes "
+        r".* lists 'Y50-74', 'Y15-24' without data\. Did you mean 'Y15-74'\?",
+        "+".join(f"Z{i}" for i in range(12)): "'Z8', 'Z9' and 2 more are not codes",
+    }.items():
+        requests_so_far = len(sent.paths)
+        with pytest.raises(ValueError, match=message):
+            client.data(FLOW, {"age": ages, "sex": "9"})
+        # The remembered structure is read again, once for all the codes.
+        assert len(sent.paths) == requests_so_far + 1
+    assert not any(path.startswith("/data/") for path in sent.paths)
 
 
-def test_dimension_the_constraint_does_not_name(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_code_that_has_data_since(client: Istat, fake: FakeIstat) -> None:
+    """This function checks that a code refused before is accepted once a release gives it data."""
+    fake.structure = structure(no_data=["Y15-24"])
+    with pytest.raises(ValueError, match="'Y15-24' is not a code with data"):
+        client.build_key(FLOW, {"age": "Y15-24"})
+    assert len(fake.calls) == 1  # just read: not read again
+    fake.structure = structure()
+    assert client.build_key(FLOW, {"age": "Y15-24"}) == ".....Y15-24."
+    assert client.build_key(FLOW, {"age": "Y15-24"}) == ".....Y15-24."
+    assert len(fake.calls) == 2
+
+
+def test_dimension_the_constraint_does_not_name() -> None:
     """This function checks that without a word from the constraint, the code list counts."""
     client, _ = recorded_client(structure(no_data=["1", "2", "9"]))
     assert "SEX" not in client.availability(FLOW).codes
     assert client.dimensions(FLOW).set_index("dimension").loc["SEX", "codes"] == 3
     assert client.build_key(FLOW, {"sex": "1"}) == "....1.."
-    assert not caplog.messages
 
 
 def test_mapping_may_name_an_edition_released_since(
@@ -372,9 +385,9 @@ def test_day_with_two_readings_is_refused(
 
 
 @pytest.mark.parametrize(
-    "text", ["31/11/2026", "2026/13/01", "2026111", "01/11/26", "2026-11-01 Rome", "2026-02-30"]
+    "text", ["31/11/2026", "2026/13/01", "2026111", "01/11/26", "2026-11-01 Rome", "2026-02-30", pd.NaT]
 )  # fmt: skip
-def test_bound_that_is_no_period(client: Istat, text: str) -> None:
+def test_bound_that_is_no_period(client: Istat, text: Any) -> None:
     """This function checks that anything else is refused with the forms to use."""
     with pytest.raises(ValueError, match="is not a period; use 2024"):
         client.data(FLOW, KEY, start=text)

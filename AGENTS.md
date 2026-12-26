@@ -154,8 +154,9 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   `all` narrows the codes. The code lists also hold the parents of the codes
   with data (seen on 25 December 2026: `149_577_DF_DCSC_OROS_1_1` lists 27
   codes of `CL_ATECO_2007`, its constraint 26; the other is 78, the parent of
-  782). Count and list codes with `_codes_with_data`. What a query for such a
-  code answers was not tried, so it gets a warning, not an error.
+  782). A query for 78 is a 404 `NoRecordsFound`, and one for `78+782` brings
+  the rows of 782 alone (asked on 26 December 2026), so a mapping with such a
+  code is refused. Count, list and check codes with `_codes_with_data`.
 - **Last update:** the dataflow's `LAST_UPDATE` annotation
   (`2026-12-02T09:04:36.729Z`). `last_updated()` asks for
   `dataflow/IT1/{id}/latest` alone (checked by the live smoke test).
@@ -192,6 +193,9 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 
 - **404 `NoRecordsFound`:** nothing matches the key. The client returns an
   empty frame.
+- **400 `Invalid structure: data`:** the path is `data/`, without a dataflow
+  (asked on 26 December 2026). `requests` makes it of `data/IT1,{id}/..`, so a
+  key of dots alone goes out as `all` (`_key`).
 - **422 `Not enough key values in query, expecting 7 got 3`:** wrong number
   of key parts (the OECD's NSI says 403 for this; Istat says 422).
 - **429 / 403:** not seen; either could mean the limit. Never retried
@@ -220,8 +224,9 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   whose docstring explains why that is safe.
 - **No caching**: never store API answers on disk; do not add a response
   cache. The only memos are in-memory, per client: the dataflow list and the
-  structures. A structure is read again when a key or an answer holds a code
-  that it lacks (`build_key`, `_labels`), never in a run where it was just read.
+  structures. A structure is read again when a mapping or an answer holds codes
+  that it lacks (`build_key`, `_labels`): once for a call, however many codes,
+  and never in a call that has just read it.
 - **CLI entry point**: the console script targets `istat.cli:cli`,
   which returns None (a non-None value would be printed again by `sys.exit`
   and exit 1).

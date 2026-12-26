@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the dataflow list's frame type
 from wrapkit import sdmx  # For the shared SDMX parsers
-from wrapkit.log import package_logger  # For the package logger
 
 from istat.exceptions import IstatError  # For the error raised on bad input
 
@@ -29,9 +28,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable  # For the type hint of the codes looked up
 
 __all__ = ["AGENCY", "Availability", "KeySpec", "build_key", "parse_period"]
-
-# The package logger (the same one the client logs to).
-_log = package_logger("istat")
 
 #: The agency that maintains every IstatData dataflow.
 AGENCY = "IT1"
@@ -70,7 +66,7 @@ _YEAR_FIRST = re.compile(
 )
 _YEAR_LAST = re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$")
 
-# Codes named in one log message.
+# Codes named in one message.
 _NAMED = 10
 
 # SDMX-ML 2.1 namespaces, for the parts wrapkit does not read.
@@ -183,6 +179,8 @@ def _bound(value: str | dt.date | None, name: str) -> str | None:
         ValueError: If the text can mean two days, such as ``01/11/2026``, or
             is no period at all.
     """
+    if value is pd.NaT:
+        value = "NaT"  # a date to Python, but no day
     text = "" if isinstance(value, dt.date) else str(value).strip().upper()
     readings: list[tuple[str, str, str]] = []
     if m := _YEAR_FIRST.match(text):
@@ -370,7 +368,10 @@ def _codes_with_data(spec: sdmx.Structure, dim: sdmx.Component) -> dict[str, str
 
 
 def _unlisted(
-    spec: sdmx.Structure, codes: Mapping[str, Iterable[str]]
+    spec: sdmx.Structure,
+    codes: Mapping[str, Iterable[str]],
+    *,
+    with_data: bool = False,
 ) -> set[tuple[str, str]]:
     """
     This function returns the codes that a structure does not list.
@@ -383,6 +384,7 @@ def _unlisted(
         spec (sdmx.Structure): The structure.
         codes (Mapping[str, Iterable[str]]): Dimension id, in lower case, to
             codes. A dimension without a code list is passed over.
+        with_data (bool): Return the codes listed without data as well.
 
     Returns:
         set[tuple[str, str]]: Dimension id and code of each.
@@ -391,52 +393,69 @@ def _unlisted(
     for dim in spec.dimensions:
         listing = spec.codelists.get(dim.codelist) if dim.codelist else None
         if listing:
+            if with_data:
+                listing = _codes_with_data(spec, dim)
             known = {"", *(code.lower() for code in listing)}
             asked = codes.get(dim.id.lower(), ())
             found |= {(dim.id, code) for code in asked if code.lower() not in known}
     return found
 
 
+def _quoted(codes: Sequence[str]) -> str:
+    """
+    This function lists codes for a message.
+
+    Args:
+        codes (Sequence[str]): The codes.
+
+    Returns:
+        str: The first of them in quotes, and how many more there are.
+    """
+    names = ", ".join(map(repr, codes[:_NAMED]))
+    more = len(codes) - _NAMED
+    return f"{names} and {more} more" if more > 0 else names
+
+
 def _check_codes(spec: sdmx.Structure, key: str) -> None:
     """
     This function checks every code of a key against its dimension's codes with data.
 
-    A code that Istat lists without data (a parent in a hierarchy) is only
-    named in a warning: the constraint says so, not the data.
+    Istat also lists codes without data (a parent in a hierarchy). They are
+    refused like unknown ones: the answer would lack their series without a
+    word.
 
     Args:
         spec (sdmx.Structure): The structure.
         key (str): The key, one part per dimension.
 
     Raises:
-        ValueError: If a code is not in its dimension's code list (with a
-            hint when only its case differs).
+        ValueError: If codes have no data in their dimension. The message
+            names all of a dimension's, says which of them Istat lists all
+            the same and has a hint when only the case differs.
     """
     for dim, part in zip(spec.dimensions, key.split("."), strict=True):
         listing = spec.codelists.get(dim.codelist) if dim.codelist else None
         if not listing:
             continue
-        asked = [code for code in part.split("+") if code]
-        for code in asked:
-            if code in listing:
-                continue
-            close = [c for c in listing if c.lower() == code.lower()]
-            hint = f" Did you mean {close[0]!r}?" if close else ""
-            msg = (
-                f"{code!r} is not a code with data in {spec.flow.id}'s "
-                f"{dim.id}.{hint} See codes({spec.flow.id!r}, {dim.id!r}). "
-                "A key given as text is not checked."
-            )
-            raise ValueError(msg)
         with_data = _codes_with_data(spec, dim)
-        if empty := [code for code in asked if code not in with_data]:
-            _log.warning(
-                "%s: Istat lists no data for %d of the codes asked for in %s: %s. "
-                "Their series may be missing from the answer; codes(%r, %r) gives "
-                "the codes with data.",
-                spec.flow.id, len(empty), dim.id, ", ".join(empty[:_NAMED]),
-                spec.flow.id, dim.id,
-            )  # fmt: skip
+        asked = dict.fromkeys(filter(None, part.split("+")))
+        wrong = [code for code in asked if code not in with_data]
+        if not wrong:
+            continue
+        lower = {code.lower() for code in wrong}
+        close = [code for code in with_data if code.lower() in lower]
+        empty = [code for code in wrong if code in listing]
+        what = "is not a code" if len(wrong) == 1 else "are not codes"
+        msg = f"{_quoted(wrong)} {what} with data in {spec.flow.id}'s {dim.id}."
+        if empty:
+            msg += f" Istat lists {_quoted(empty)} without data."
+        if close:
+            msg += f" Did you mean {_quoted(close)}?"
+        msg += (
+            f" See codes({spec.flow.id!r}, {dim.id!r}). "
+            "A key given as text is not checked."
+        )
+        raise ValueError(msg)
 
 
 def _count(value: int | None, name: str) -> str | None:
