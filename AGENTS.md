@@ -151,7 +151,12 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   "actual" `ContentConstraint` (`id="CC"`, agency `SDMX`) with an
   `obs_count` annotation, the codes per dimension and the time range. The
   constraint has **no `validFrom`**. A partial key in place of the first
-  `all` narrows the codes.
+  `all` narrows the codes. The code lists also hold the parents of the codes
+  with data (seen on 25 December 2026: `149_577_DF_DCSC_OROS_1_1` lists 27
+  codes of `CL_ATECO_2007`, its constraint 26; the other is 78, the parent of
+  782). A query for 78 is a 404 `NoRecordsFound`, and one for `78+782` brings
+  the rows of 782 alone (asked on 26 December 2026), so a mapping with such a
+  code is refused. Count, list and check codes with `_codes_with_data`.
 - **Last update:** the dataflow's `LAST_UPDATE` annotation
   (`2026-12-02T09:04:36.729Z`). `last_updated()` asks for
   `dataflow/IT1/{id}/latest` alone (checked by the live smoke test).
@@ -159,7 +164,8 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   (headers and the complete XML) but the connection stayed open without the
   chunked terminator, so curl timed out; another attempt received nothing.
   The client streams answers and stops reading a structure message at its
-  closing tag (`_read`).
+  closing tag (`_read`), `</message:Structure>`: the dataflow inside has a
+  `<structure:Structure>` element, and an answer can be split anywhere.
 - **Dimensions** (unemployment rate): `FREQ`, `REF_AREA`, `DATA_TYPE`,
   `ADJUSTMENT`, `SEX`, `AGE`, `EDITION` (a code per release, `2026M12G2`),
   then `TIME_PERIOD`. Attributes: `OBS_STATUS`, `NOTE_*`, `BASE_PER`,
@@ -176,7 +182,10 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   - `format=jsondata` works (SDMX-JSON 2.0); unused.
   - **`endPeriod` lets later periods through** (seen on 23 December 2026, one
     monthly dataflow): `2024` answers to 2025-12; `2024-06`, `2024-Q2` and
-    `2024-06-30` answer to 2024-07. `startPeriod` was exact. The client cuts
+    `2024-06-30` answer to 2024-07. `startPeriod` was exact, and a period that
+    starts before it is left out: `2021-11-15` began at 2022-Q1 (quarterly
+    dataflow, 25 December 2026), so the look-back goes back by calendar years
+    (`_lookback_start`). The client cuts
     the answer (`_until`) and, with an end, counts `last_n` itself.
   - `startPeriod` (`2026-08`) and `lastNObservations` work. Rows come
     unsorted (latest first with `lastNObservations`); the client sorts by
@@ -187,6 +196,9 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
 
 - **404 `NoRecordsFound`:** nothing matches the key. The client returns an
   empty frame.
+- **400 `Invalid structure: data`:** the path is `data/`, without a dataflow
+  (asked on 26 December 2026). `requests` makes it of `data/IT1,{id}/..`, so a
+  key of dots alone goes out as `all` (`_key`).
 - **422 `Not enough key values in query, expecting 7 got 3`:** wrong number
   of key parts (the OECD's NSI says 403 for this; Istat says 422).
 - **429 / 403:** not seen; either could mean the limit. Never retried
@@ -215,7 +227,9 @@ Checked live on 11 December 2026 with fourteen small, sequential requests
   whose docstring explains why that is safe.
 - **No caching**: never store API answers on disk; do not add a response
   cache. The only memos are in-memory, per client: the dataflow list and the
-  structures.
+  structures. A structure is read again when a mapping or an answer holds codes
+  that it lacks (`build_key`, `_labels`): once for a call, however many codes,
+  and never in a call that has just read it.
 - **CLI entry point**: the console script targets `istat.cli:cli`,
   which returns None (a non-None value would be printed again by `sys.exit`
   and exit 1).

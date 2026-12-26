@@ -7,6 +7,7 @@ import datetime as dt  # For a date bound
 import json  # For reading the JSON output
 from typing import TYPE_CHECKING, Any, cast  # For checker-only imports, Any and casts
 
+import numpy as np  # For a NumPy date
 import pandas as pd  # For checking frames
 import polars as pl  # For checking the polars output
 import pytest  # For fixtures and raises checks
@@ -32,13 +33,20 @@ from tests.fakes import (
     FakeResponse,  # For fake streamed answers
     FakeSession,  # For the fake session
     PeriodIstat,  # For a service that honours the period bounds
+    ReleaseIstat,  # For a service whose releases add an edition
+    first_dimensions,  # For dataflows with fewer dimensions
     load,  # For reading fixtures
     period_client,  # For a client on that service
+    recorded_client,  # For the addresses that are really sent
     session_client,  # For clients on a fake session
+    structure,  # For structures with other codes
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator  # For the body chunks of a fake answer
     from pathlib import Path  # For the tmp_path type hints
+
+MONTHLY = "M.IT.UNEM_R.Y.9.NA."
 
 
 def test_dataflows_search_in_both_languages(client: Istat, fake: FakeIstat) -> None:
@@ -112,6 +120,89 @@ def test_client_build_key_checks_codes(client: Istat) -> None:
     assert client.build_key(FLOW) == "......"
 
 
+def test_code_without_data_is_refused() -> None:
+    """This function checks that listed codes without data are not counted, and refused by name."""
+    client, sent = recorded_client(structure(no_data=["Y15-24", "Y50-74"]))
+    counts = client.dimensions(FLOW).set_index("dimension")["codes"]
+    assert counts["AGE"] == len(client.codes(FLOW, "age")) == 6
+    assert counts["SEX"] == 3
+    assert client.build_key(FLOW, {"age": "Y15-74", "sex": ["1", "2"]})
+    for ages, message in {
+        "Y15-24+Y15-74": r"^'Y15-24' is not a code with data in 151_874's AGE\. "
+        r"Istat lists 'Y15-24' without data\. See codes\('151_874', 'AGE'\)\.",
+        "Y1+Y50-74+Y15-24+y15-74": r"^'Y1', 'Y50-74', 'Y15-24', 'y15-74' are not codes "
+        r".* lists 'Y50-74', 'Y15-24' without data\. Did you mean 'Y15-74'\?",
+        "+".join(f"Z{i}" for i in range(12)): "'Z8', 'Z9' and 2 more are not codes",
+    }.items():
+        requests_so_far = len(sent.paths)
+        with pytest.raises(ValueError, match=message):
+            client.data(FLOW, {"age": ages, "sex": "9"})
+        # The remembered structure is read again, once for all the codes.
+        assert len(sent.paths) == requests_so_far + 1
+    assert not any(path.startswith("/data/") for path in sent.paths)
+
+
+def test_code_that_has_data_since(client: Istat, fake: FakeIstat) -> None:
+    """This function checks that a code refused before is accepted once a release gives it data."""
+    fake.structure = structure(no_data=["Y15-24"])
+    with pytest.raises(ValueError, match="'Y15-24' is not a code with data"):
+        client.build_key(FLOW, {"age": "Y15-24"})
+    assert len(fake.calls) == 1  # just read: not read again
+    fake.structure = structure()
+    assert client.build_key(FLOW, {"age": "Y15-24"}) == ".....Y15-24."
+    assert client.build_key(FLOW, {"age": "Y15-24"}) == ".....Y15-24."
+    assert len(fake.calls) == 2
+
+
+def test_dimension_the_constraint_does_not_name() -> None:
+    """This function checks that without a word from the constraint, the code list counts."""
+    client, _ = recorded_client(structure(no_data=["1", "2", "9"]))
+    assert "SEX" not in client.availability(FLOW).codes
+    assert client.dimensions(FLOW).set_index("dimension").loc["SEX", "codes"] == 3
+    assert client.build_key(FLOW, {"sex": "1"}) == "....1.."
+
+
+def test_mapping_may_name_an_edition_released_since(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a remembered structure is read again before a code is refused."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    with pytest.raises(ValueError, match=r"'2026M12G2' is not a code with data"):
+        client.data(FLOW, {"edition": "2026M12G2"})
+    assert len(service.calls) == 1  # the structure was new: nothing to read again
+    service.editions["2026M12G2"] = "2026-10"
+    assert len(client.data(FLOW, {"edition": "2026M12G2"})) == 82
+    assert len(service.calls) == 3
+    client.data(FLOW, {"edition": "2026M12G2"})
+    assert len(service.calls) == 4
+    with pytest.raises(ValueError, match="Did you mean '2026M12G2'"):
+        client.build_key(FLOW, {"edition": "2026m12g2"})
+    assert len(service.calls) == 4  # the other spelling is known: no request
+    with pytest.raises(ValueError, match="A key given as text is not checked"):
+        client.build_key(FLOW, {"edition": "2027M1G7"})
+    assert len(service.calls) == 5
+
+
+@pytest.mark.parametrize("count", range(1, 8))
+def test_open_mapping_keeps_the_dataflow_in_the_address(count: int) -> None:
+    """This function checks the address that is sent, for dataflows of one to seven dimensions."""
+    client, sent = recorded_client(first_dimensions(count))
+    dots = "." * (count - 1)
+    everything: list[Any] = [{}, {"freq": None}, {"FREQ": ""}, dots]
+    for key in everything:
+        client.data(FLOW, key)
+    client.data(FLOW, {"freq": "M"})
+    codes = ("M", "IT", "UNEM_R", "Y+N", "9", "Y15-74", "2026M12G2")
+    client.data(FLOW, {DIMS[count - 1]: codes[count - 1]})
+    assert sent.paths[0].startswith(f"/availableconstraint/{REF}/all/all/all?")
+    assert sent.paths[1:] == [
+        *[f"/data/{REF}/all"] * len(everything),
+        f"/data/{REF}/M{dots}",
+        f"/data/{REF}/{dots}{codes[count - 1]}",
+    ]
+
+
 def test_availability(client: Istat, fake: FakeIstat) -> None:
     """This function checks that availability comes from the constraint and the update time from the dataflow."""
     avail = client.availability(FLOW)
@@ -133,6 +224,8 @@ def test_availability_missing(client: Istat, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(Istat, "_request", lambda *a, **k: text[:start] + text[end:])
     with pytest.raises(IstatError, match="no availability for IT1,151_874"):
         Istat().availability(FLOW)
+    counts = Istat().dimensions(FLOW).set_index("dimension")["codes"]
+    assert counts["AGE"] == 8  # without a constraint, the code list counts
 
 
 def test_last_updated(client: Istat, fake: FakeIstat) -> None:
@@ -174,6 +267,62 @@ def test_data_labels(client: Istat, fake: FakeIstat) -> None:
     assert client.data(FLOW, "X.X.X.X.X.X.X", labels=True).empty
 
 
+def test_labels_of_an_edition_released_since(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that a client kept open across a release reads the labels again, once."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    client = period_client(monkeypatch, service)
+    client.data(FLOW, MONTHLY, labels=True)
+    assert len(service.calls) == 2
+    service.editions["2026M12G2"] = "2026-10"
+    for requests_so_far in (4, 5, 6):  # data and structure, then data alone
+        frame = client.data(FLOW, MONTHLY, labels=True)
+        assert frame.groupby("edition")["edition_label"].first().to_dict() == {
+            "2026M10G1": "01-Oct-2026",
+            "2026M12G2": "02-Dec-2026",
+        }
+        assert frame["edition_label"].notna().all()
+        assert len(service.calls) == requests_so_far
+
+
+@pytest.mark.parametrize("tidy", [True, False])
+def test_shapes_without_labels_do_not_look_them_up(
+    client: Istat, fake: FakeIstat, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that labels=True costs no request in the tidy and wide shapes."""
+    plain = client.data(FLOW, KEY, tidy=tidy, wide=not tidy)
+    asked = client.data(FLOW, KEY, tidy=tidy, wide=not tidy, labels=True)
+    pd.testing.assert_frame_equal(asked, plain)
+    if tidy:
+        client.update_csv(tmp_path / "a.csv", FLOW, KEY, tidy=True, labels=True)
+    assert fake.calls == fake.data_calls()
+
+
+@pytest.mark.parametrize("key", [MONTHLY, {"sex": "9"}])
+def test_code_that_never_has_a_label(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    key: str | dict[str, str],
+) -> None:
+    """This function checks that such a code costs one request at most, and is named in the log."""
+    service = ReleaseIstat({"2026M10G1": "2026-08"})
+    service.age = "NA"
+    client = period_client(monkeypatch, service)
+    with caplog.at_level("WARNING", logger="istat"):
+        frame = client.data(FLOW, key, labels=True)
+    assert frame["age_label"].isna().all()
+    assert "no label for AGE NA" in caplog.text
+    assert service.structure_calls() == 1  # read for this very answer
+    client.data(FLOW, key, labels=True)
+    assert service.structure_calls() == 1
+    other = period_client(monkeypatch, service)
+    other.dimensions(FLOW)
+    for _ in range(3):
+        other.data(FLOW, key, labels=True)
+    assert service.structure_calls() == 1 + 2  # remembered, so read again once
+
+
 def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
     """This function checks that period bounds, counts and a mapping key go into the query."""
     client.data(FLOW, KEY, start="2026-08", end=dt.date(2026, 10, 31))
@@ -191,6 +340,57 @@ def test_data_bounds_counts_and_mapping(client: Istat, fake: FakeIstat) -> None:
     assert fake.data_calls()[-1][0] == f"data/{REF}/{KEY}"
     client.data("IT1,151_874,1.0")
     assert fake.data_calls()[-1][0] == "data/IT1,151_874,1.0/all"
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [
+        ("2026", "2026"),
+        ("2026-s1", "2026-S1"),
+        ("2026-Q3", "2026-Q3"),
+        ("2026-10", "2026-10"),
+        ("2026-M10", "2026-M10"),
+        ("2026-W44", "2026-W44"),
+        ("2026-11-01", "2026-11-01"),
+        ("20261101", "2026-11-01"),
+        ("2026/11/1", "2026-11-01"),
+        ("2026-11-01T00:00:00Z", "2026-11-01"),
+        ("2026-11-01 09:30", "2026-11-01"),
+        ("13/11/2026", "2026-11-13"),
+        ("11-13-2026", "2026-11-13"),
+        ("5/5/2026", "2026-05-05"),
+        (dt.date(2026, 11, 1), "2026-11-01"),
+        (pd.Timestamp("2026-11-01 09:30", tz="Europe/Rome"), "2026-11-01"),
+        (np.datetime64("2026-11-01", "ns"), "2026-11-01"),
+    ],
+)
+def test_bounds_with_one_reading(
+    client: Istat, fake: FakeIstat, given: Any, sent: str
+) -> None:
+    """This function checks that Istat's labels go out as given and other days in ISO form."""
+    client.data(FLOW, KEY, start=given)
+    assert fake.data_calls()[-1][1] == {"startPeriod": sent}
+
+
+@pytest.mark.parametrize("day", ["01/11/2026", "11-01-2026", "1.11.2026"])
+def test_day_with_two_readings_is_refused(
+    client: Istat, fake: FakeIstat, day: str
+) -> None:
+    """This function checks that the message names both days and nothing is sent."""
+    with pytest.raises(
+        ValueError, match=r"^end='.*' can mean 2026-01-11 or 2026-11-01"
+    ):
+        client.data(FLOW, KEY, end=day)
+    assert not fake.calls
+
+
+@pytest.mark.parametrize(
+    "text", ["31/11/2026", "2026/13/01", "2026111", "01/11/26", "2026-11-01 Rome", "2026-02-30", pd.NaT]
+)  # fmt: skip
+def test_bound_that_is_no_period(client: Istat, text: Any) -> None:
+    """This function checks that anything else is refused with the forms to use."""
+    with pytest.raises(ValueError, match="is not a period; use 2024"):
+        client.data(FLOW, KEY, start=text)
 
 
 def test_data_argument_errors(client: Istat) -> None:
@@ -301,6 +501,32 @@ def test_reading_stops_at_the_closing_tag() -> None:
     )
     with pytest.raises(AssertionError, match="read past"):
         client_module._read(cast("requests.Response", resp), None)
+
+
+def test_structure_is_whole_wherever_a_chunk_ends() -> None:
+    """This function checks every split of a structure answer: its inner tags do not end it."""
+    body = load("structure_151_874.xml").encode("utf-8")
+
+    class Halves(FakeResponse):
+        """This class sends the body in two chunks that meet at ``cut``."""
+
+        cut = 0
+
+        def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+            """This method yields the two chunks."""
+            yield body[: self.cut]
+            yield body[self.cut :]
+
+    resp = Halves(200)
+    short = []
+    for cut in range(1, len(body)):
+        resp.cut = cut
+        read = client_module._read(
+            cast("requests.Response", resp), client_module._STRUCTURE_END
+        )
+        if read.rstrip() != body.rstrip():
+            short.append(cut)
+    assert not short
 
 
 def test_incomplete_body_raises() -> None:
@@ -464,9 +690,6 @@ def test_timeouts_and_retries_settings() -> None:
     assert session.calls[0]["timeout"] == (30.0, 60.0)
 
 
-MONTHLY = "M.IT.UNEM_R.Y.9.NA."
-
-
 @pytest.mark.parametrize(
     ("end", "last"),
     [
@@ -492,6 +715,24 @@ def test_end_is_the_last_period(
     day = pd.Timestamp(f"{last}-01")
     assert client.data(FLOW, MONTHLY, end=end, tidy=True)["date"].max() == day
     assert client.data(FLOW, MONTHLY, end=end, wide=True)["date"].max() == day
+
+
+@pytest.mark.parametrize("end", ["9999", "9999-12-31", "9999-Q4", dt.date.max])
+def test_the_year_9999_is_no_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: str | dt.date
+) -> None:
+    """This function checks that such an end works with a start, and on every update."""
+    service = PeriodIstat({"2026M12G2": "2026-10"})
+    client = period_client(monkeypatch, service)
+    assert len(client.data(FLOW, MONTHLY, start="2026", end=end)) == 10
+    assert service.calls[-1][1] == {"startPeriod": "2026"}
+    last = client.data(FLOW, MONTHLY, end=end, last_n=2)
+    assert last["time_period"].tolist() == ["2026-09", "2026-10"]
+    path = tmp_path / "a.csv"
+    assert len(client.update_csv(path, FLOW, MONTHLY, end=end)) == 82
+    assert client.update_csv(path, FLOW, MONTHLY, end=end).empty
+    service.editions["2026M12G2"] = "2026-11"
+    assert len(client.update_csv(path, FLOW, MONTHLY, end=end)) == 1
 
 
 def test_end_in_exports_and_updates(

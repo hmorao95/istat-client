@@ -93,9 +93,12 @@ from istat.incremental import (
     _with_history,  # For adding the full history of new series
 )
 from istat.parsing import (
+    _NAMED,  # For how many codes a log message names
     _SOURCE,  # For the source name in parse errors
     AGENCY,  # For the agency in the dataflow list path
+    _bound,  # For checking the start and end bounds
     _check_codes,  # For checking key codes against the codes with data
+    _codes_with_data,  # For listing and counting the codes with data
     _count,  # For checking first_n and last_n
     _find_dimension,  # For finding a dimension by id
     _flow,  # For parsing dataflow references
@@ -105,6 +108,7 @@ from istat.parsing import (
     _narrow_key,  # For asking for the new series alone
     _parse_dataflows,  # For reading the dataflow list
     _parse_structure,  # For reading structure messages
+    _unlisted,  # For the codes a remembered structure lacks
     _xml,  # For parsing SDMX-ML messages
     build_key,  # For building keys from dimension values
     parse_period,  # For comparing the start and end bounds
@@ -167,14 +171,18 @@ _CSV = "application/vnd.sdmx.data+csv;version=1.0.0"
 # The body of a 404 that means "the query matched nothing".
 _NO_RECORDS = "NoRecordsFound"
 
-# The end of a structure message: ``</message:Structure>``.
-_STRUCTURE_END = b":Structure>"
+# The end of a structure message. The prefix matters: the dataflow inside the
+# message has a ``<structure:Structure>`` element of its own.
+_STRUCTURE_END = b"</message:Structure>"
 
 # Bytes read at a time from an answer.
 _CHUNK = 1 << 16
 
 # Statuses a bot challenge or an address block may come with.
 _BLOCK_STATUSES = frozenset({403, 429, 503})
+
+# The last year a date can hold: as an end bound it means "no end".
+_LAST_YEAR = 9999
 
 # The first HTTP status that is an error.
 _FIRST_ERROR = 400
@@ -332,6 +340,8 @@ class Istat(BaseClient):
         # messages (reference metadata); nothing is written to disk.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[tuple[str, str], sdmx.Structure] = {}
+        # Per dataflow, the codes that had no label when last looked up.
+        self._unlabelled: dict[str, set[tuple[str, str]]] = {}
 
     @override
     def _repr_fields(self) -> dict[str, object]:
@@ -474,7 +484,9 @@ class Istat(BaseClient):
             ]
         return flows.reset_index(drop=True)
 
-    def _structure(self, flow: str | sdmx.FlowRef, key: str = "all") -> sdmx.Structure:
+    def _structure(
+        self, flow: str | sdmx.FlowRef, key: str = "all", *, again: bool = False
+    ) -> sdmx.Structure:
         """
         This method fetches (once per client) a dataflow's structure, cut to what has data.
 
@@ -487,13 +499,15 @@ class Istat(BaseClient):
         Args:
             flow (str | sdmx.FlowRef): The dataflow.
             key (str): A partial key the codes must match, ``all`` for none.
+            again (bool): Fetch it even if it is remembered, for codes that
+                a release has added since.
 
         Returns:
             sdmx.Structure: The parsed structure.
         """
         ref = flow if isinstance(flow, sdmx.FlowRef) else _flow(flow)
         memo = (_flow_ref(ref), key)
-        if memo not in self._structures:
+        if again or memo not in self._structures:
             text = self._request(
                 f"availableconstraint/{_flow_ref(ref)}/{key}/all/all",
                 [("mode", "available"), ("references", "all")],
@@ -521,7 +535,7 @@ class Istat(BaseClient):
                     "dimension": d.id,
                     "name": sdmx.concept_name(spec, d),
                     "codelist": d.codelist[1] if d.codelist else None,
-                    "codes": len(spec.codelists.get(d.codelist, {})) if d.codelist else 0,
+                    "codes": len(_codes_with_data(spec, d)),
                 }
                 for d in spec.dimensions
             ],
@@ -558,11 +572,8 @@ class Istat(BaseClient):
         """
         spec = self._structure(flow, _key(key) if key else "all")
         found = _find_dimension(spec, dimension)
-        listing = spec.codelists.get(found.codelist, {}) if found.codelist else {}
+        listing = _codes_with_data(spec, found)
         frame = pd.DataFrame(list(listing.items()), columns=["code", "name"])
-        avail = spec.availability.codes.get(found.id) if spec.availability else None
-        if avail is not None:
-            frame = frame[frame["code"].isin(avail).to_numpy()]
         if search:
             needle = search.strip().lower()
             text = frame["code"].str.lower() + " " + frame["name"].str.lower()
@@ -575,7 +586,11 @@ class Istat(BaseClient):
 
         Reads the dimension order from the dataflow's structure (one request,
         then remembered) and checks every code against the codes with data;
-        see :func:`build_key`.
+        see :func:`build_key`. A code without data, which can be one that
+        Istat lists (the parent of other codes), is refused with a
+        ``ValueError``. A structure remembered from an earlier call is read
+        again before that, once for all the codes: a release may have added
+        data for them.
 
         Args:
             flow (str): The dataflow.
@@ -586,8 +601,15 @@ class Istat(BaseClient):
         Returns:
             str: The key, such as ``M.IT.UNEM_R.Y.1+2..``.
         """
-        spec = self._structure(flow)
-        key = build_key([d.id for d in spec.dimensions], values or {})
+        ref = _flow(flow)
+        remembered = self._structures.get((_flow_ref(ref), "all"))
+        spec = self._structure(ref)
+        dims = [d.id for d in spec.dimensions]
+        key = build_key(dims, values or {})
+        parts = (part.split("+") for part in key.split("."))
+        asked = dict(zip((d.lower() for d in dims), parts, strict=True))
+        if spec is remembered and _unlisted(spec, asked, with_data=True):
+            spec = self._structure(ref, again=True)
         _check_codes(spec, key)
         return key
 
@@ -659,8 +681,50 @@ class Istat(BaseClient):
         """
         ref = _flow(flow)
         if isinstance(key, Mapping):
-            return ref, self.build_key(flow, key)
+            key = self.build_key(flow, key)
         return ref, _key(key) if key is not None else "all"
+
+    def _labels(
+        self,
+        ref: sdmx.FlowRef,
+        frame: pd.DataFrame,
+        dims: Sequence[str],
+        remembered: sdmx.Structure | None,
+    ) -> sdmx.Structure:
+        """
+        This method returns the structure that holds the labels for an answer's codes.
+
+        A structure remembered from an earlier call lacks what a release has
+        added since, such as the new edition. It is read again when the
+        answer holds codes it does not list: once, however many they are, and
+        not again for the same codes. Codes that have no label in a structure
+        just read are named in a warning.
+
+        Args:
+            ref (sdmx.FlowRef): The dataflow.
+            frame (pd.DataFrame): The typed long frame.
+            dims (Sequence[str]): Its dimension columns.
+            remembered (sdmx.Structure | None): The structure held before
+                this query, if any.
+
+        Returns:
+            sdmx.Structure: The structure.
+        """
+        codes = {dim: frame[dim].dropna().unique() for dim in dims}
+        spec = self._structure(ref)
+        without = _unlisted(spec, codes)
+        known = self._unlabelled.setdefault(_flow_ref(ref), set())
+        if spec is remembered and without - known:
+            spec = self._structure(ref, again=True)
+            without = _unlisted(spec, codes)
+        known |= without
+        if without:
+            names = [f"{dim} {code}" for dim, code in sorted(without)]
+            _log.warning(
+                "%s: Istat gives no label for %s; %d codes have an empty label",
+                ref.id, ", ".join(names[:_NAMED]), len(names),
+            )  # fmt: skip
+        return spec
 
     def _fetch_long(
         self,
@@ -699,13 +763,16 @@ class Istat(BaseClient):
         Raises:
             ValueError: For a bad bound, a start after the end or a bad count.
         """
-        lo = sdmx.period_bound(start, "start")
-        hi = sdmx.period_bound(end, "end")
+        lo = _bound(start, "start")
+        hi = _bound(end, "end")
+        if hi and parse_period(hi).year == _LAST_YEAR:
+            hi = None
         # The end covers its whole period: 2024-07 to 2024 is a valid range.
         if lo and hi and parse_period(lo) >= sdmx.period_after(hi):
             msg = f"start={start!r} is after end={end!r}."
             raise ValueError(msg)
         firsts, lasts = _count(first_n, "first_n"), _count(last_n, "last_n")
+        remembered = self._structures.get((_flow_ref(_flow(flow)), "all"))
         ref, text_key = self._target(flow, key)
         count_here = hi is not None and last_n is not None
         params = [
@@ -725,7 +792,8 @@ class Istat(BaseClient):
         if hi is not None and not frame.empty:
             frame = _until(frame, hi, first_n=first_n, last_n=last_n)
         if labels and not frame.empty:
-            frame = _with_labels(frame, dims, self._structure(ref))
+            spec = self._labels(ref, frame, dims, remembered)
+            frame = _with_labels(frame, dims, spec)
         _log.info("%s/%s: fetched %d rows", ref.id, text_key, len(frame))
         return frame
 
@@ -800,7 +868,8 @@ class Istat(BaseClient):
 
         Each call is one request, counted against Istat's 5 a minute;
         ``labels=True`` or a mapping key adds one structure request the first
-        time a client sees the dataflow.
+        time a client sees the dataflow, and one more when a release has
+        since added a code, such as an edition.
 
         Args:
             flow (str): The dataflow: ``151_874`` (agency ``IT1``),
@@ -817,7 +886,8 @@ class Istat(BaseClient):
             last_n (int | None): At most this many observations per series,
                 counting back from the latest (up to ``end``, if given).
             labels (bool): Add a ``<dimension>_label`` column (English) after
-                each dimension; costs the structure request.
+                each dimension; costs the structure request. The wide and
+                tidy shapes hold no labels.
             wide (bool): Return one column per series.
             tidy (bool): Return the tidy long shape.
             as_polars (bool): Return a polars DataFrame (needs the ``polars``
@@ -835,6 +905,8 @@ class Istat(BaseClient):
         if wide and tidy:
             msg = "Pick one of wide=True and tidy=True."
             raise ValueError(msg)
+        # The tidy and wide shapes hold no labels: do not look them up.
+        labels = labels and not (tidy or wide)
         frame = self._fetch_long(
             flow, key, start, end, first_n=first_n, last_n=last_n, labels=labels
         )
@@ -1025,7 +1097,8 @@ class Istat(BaseClient):
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the
-        earliest of the series' last stored dates. The rows are upserted on
+        earliest of the series' last stored dates, or before today when that
+        date is still to come (projections). The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. A series that is not in the file yet,
@@ -1039,15 +1112,15 @@ class Istat(BaseClient):
         ``wrapkit.incremental.SchemaChangeError``.
 
         Each run is one request, plus one when the look-back finds new
-        series. To save it when nothing changed, check :meth:`last_updated`
-        first.
+        series, plus the structure (see :meth:`data`). To save it when
+        nothing changed, check :meth:`last_updated` first.
 
         Args:
             path (str | Path): CSV to create or update in place.
             flow (str): The dataflow.
             key (KeySpec): The key.
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates; every 365 are one calendar year.
             **kwargs (Any): Further :meth:`data` arguments (``start``,
                 ``end``, ``tidy``, ``labels``, ...); not ``wide``.
 
@@ -1059,6 +1132,8 @@ class Istat(BaseClient):
         tidy = bool(kwargs.get("tidy"))
         _no_wide(kwargs)
         options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
+        if tidy:
+            options.pop("labels", None)  # the tidy shape holds none
         stored = path.exists() and path.stat().st_size > 0
         lookback = stored and options.get("start") is None
         if lookback:

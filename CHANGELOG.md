@@ -7,6 +7,92 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+All of these faults are in every release so far.
+
+- A client kept open while Istat publishes a release (a notebook, a scheduler)
+  left the label of the new edition empty with `labels=True`, in `data`, the
+  exports and `update_csv`, because it kept the list of codes it had read
+  before. When an answer holds codes without a label, it now reads the list
+  again: one more request for the call, however many codes they are, and none
+  for the same codes later. A mapping key that names the new edition was refused
+  by a client that had read the list before the release; now the list is read
+  again before codes are refused, so a call with a misspelt code can cost a
+  request too. Codes without a label in the list just read are named in a
+  warning. **Files to repair: those with `labels=True` in which a row has a code
+  but the label next to it is empty (`edition` filled, `edition_label` empty).
+  An update fills these cells in its look-back window at most, and only if
+  something else changed there. Delete the file and create it again, or fill the
+  cells with the lines below, which cost one request. Codes and values are
+  right. A script that makes a new client on each run is not affected.**
+
+  ```python
+  import pandas as pd
+  from istat import Istat
+
+  path, flow = "unemployment.csv", "151_874"
+  istat = Istat()
+  table = pd.read_csv(path, dtype=str, keep_default_na=False)
+  for column in table.filter(regex="_label$"):
+      dimension = column.removesuffix("_label")
+      names = istat.codes(flow, dimension).set_index("code")["name"]
+      empty = table[column] == ""
+      table.loc[empty, column] = table.loc[empty, dimension].map(names)
+  table.to_csv(path, index=False, lineterminator="\n")
+  ```
+
+- On the command line, a dimension given twice in `--dims` kept only the last
+  code without a word: `"SEX=1;SEX=2"` asked for 2 alone. It is an error now, and
+  the message shows the form for several codes, `SEX=1+2`. **Files made with
+  such a command hold only the last code in that dimension's column: run
+  the command again with the codes joined. `update-csv` then adds the missing
+  series with their full history (from `--start` on, if given).**
+- `dimensions()` counted codes without data as codes with data, and a mapping
+  key could name one. Istat's list also holds the parents of the codes with
+  data: for the dataflow `149_577_DF_DCSC_OROS_1_1`, 27 codes of economic
+  activity where 26 have data. For `78`, the parent of `782`, Istat has no
+  records, and for the two together it sends those of `782` alone, so the table
+  came back empty or shorter without a word. Such a code now raises `ValueError`,
+  as other codes without data do, and the message names all of them in the
+  dimension. **A call or an update whose mapping holds such a code stops until
+  the code is taken out. Stored files need no repair.**
+- The look-back of `update_csv` goes back by calendar years: every 365 days are
+  one. When it crossed a 29 February it started one day late, and Istat leaves
+  out a period that starts before the day asked for. For annual data that end in
+  2025 the request started on 2 January 2023, so a revision of 2023 was missed;
+  for quarterly and monthly data it was the oldest quarter or month of the two
+  years. In a file whose dates run into the future (projections) the look-back
+  counts from today, no longer from the last of those dates, which left the years
+  before unread. **Files to repair: the next `update_csv` reads the period again.
+  A file that has gone on to the next year since needs one run with an earlier
+  `start`, such as `start="2023"`, and one of projections a run with the first
+  year projected as `start`.**
+- An `end` in the year 9999 (`"9999-12-31"`, `"9999"`) works together with a
+  `start`, and so on every run of `update_csv`: the second run failed with an
+  `OverflowError`. It means no end, and none is sent to Istat.
+- A mapping key that leaves every dimension open (`{}`,
+  `{"ref_area": None}`, `--dims "ref_area="`) asks for the whole dataflow, as no
+  key does. For a dataflow with exactly three dimensions, such as `22_293`
+  (demographic indicators), the request went to an address without the
+  dataflow, and the call stopped with Istat's error `Invalid structure: data`.
+  With wrapkit 0.11.0 to 0.11.4 the same happened to the key string `".."`. No
+  file was written or changed by such a call.
+- A complete structure message was refused as "not XML" when a chunk of the
+  answer ended right after one of two tags inside it. This could stop
+  `dimensions`, `codes`, `build_key`, `availability`, `last_updated`, mapping
+  keys and `labels=True`.
+
+### Changed
+
+- `start` and `end` take a day in every spelling with one reading, not only
+  `2026-11-13`: `20261113`, `2026/11/13`, `2026-11-13T00:00:00` and
+  `13/11/2026` too. A day with two readings, such as `01/11/2026`, is refused as
+  before, and the message names both.
+- `labels=True` with `tidy=True` or `wide=True` no longer asks for the list of
+  codes: these shapes hold no labels, so the request was spent for nothing.
+- The lock file moves to wrapkit 0.11.8; the requirement is unchanged.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

@@ -10,7 +10,10 @@ against a structure. The SDMX parsing itself comes from :mod:`wrapkit.sdmx`.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import contextlib  # For days that do not exist
+import datetime as dt  # For day bounds
 import numbers  # For accepting numpy integers as counts
+import re  # For days written in other ways than ISO's
 from collections.abc import Mapping, Sequence  # For key and code-list types
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
@@ -22,6 +25,7 @@ from istat.exceptions import IstatError  # For the error raised on bad input
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
     import xml.etree.ElementTree as ET  # For the XML element type hints
+    from collections.abc import Iterable  # For the type hint of the codes looked up
 
 __all__ = ["AGENCY", "Availability", "KeySpec", "build_key", "parse_period"]
 
@@ -53,6 +57,17 @@ _KEY_EXAMPLE = "M.IT.UNEM_R.Y.9.Y15-74."
 # The longest key built from a list of codes: IIS, which serves IstatData,
 # refuses a path segment over 260 characters by default.
 _MAX_KEY = 250
+
+# A day with the year first, with or without a time of day, and one with the
+# year last.
+_YEAR_FIRST = re.compile(
+    r"^(\d{4})(?:(\d{2})(\d{2})|[-/.](\d{1,2})[-/.](\d{1,2}))"
+    r"(?:[T ]\d{2}:\d{2}[\d:.]*(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
+_YEAR_LAST = re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$")
+
+# Codes named in one message.
+_NAMED = 10
 
 # SDMX-ML 2.1 namespaces, for the parts wrapkit does not read.
 _NS = {
@@ -101,9 +116,13 @@ def _key(key: str) -> str:
             series.
 
     Returns:
-        str: The key without blanks (``all`` for an empty one).
+        str: The key without blanks (``all`` for an empty one, or one of
+        dots only).
     """
-    return sdmx.key_text(key, example=_KEY_EXAMPLE)
+    text = sdmx.key_text(key, example=_KEY_EXAMPLE)
+    # Dots alone leave every dimension open. In an address ".." would take the
+    # dataflow out of the path; wrapkit before 0.11.5 leaves them as they are.
+    return text if text.strip(".") else "all"
 
 
 def _narrow_key(key: str, new: pd.DataFrame, fetched: pd.DataFrame) -> str:
@@ -135,6 +154,48 @@ def _narrow_key(key: str, new: pd.DataFrame, fetched: pd.DataFrame) -> str:
             parts[i] = "+".join(codes)
     narrow = ".".join(parts)
     return narrow if len(narrow) <= _MAX_KEY else key
+
+
+# --------------------------------------------------------------------------- #
+# Period bounds
+# --------------------------------------------------------------------------- #
+def _bound(value: str | dt.date | None, name: str) -> str | None:
+    """
+    This function checks a ``start``/``end`` argument and returns it as Istat takes it.
+
+    Istat's period labels go out as they are (see
+    :func:`wrapkit.sdmx.period_bound`). A day may be written in any way that
+    has one reading: ``20261101``, ``2026/11/01``, ``13/11/2026`` or a
+    timestamp, whose time of day is left out.
+
+    Args:
+        value (str | dt.date | None): A period label or a day.
+        name (str): The argument name, for the error message.
+
+    Returns:
+        str | None: The label, a day in ISO form, or ``None``.
+
+    Raises:
+        ValueError: If the text can mean two days, such as ``01/11/2026``, or
+            is no period at all.
+    """
+    if isinstance(value, dt.date) and pd.isna(value):
+        value = "NaT"  # pandas' missing date is a date to Python
+    text = "" if isinstance(value, dt.date) else str(value).strip().upper()
+    readings: list[tuple[str, str, str]] = []
+    if m := _YEAR_FIRST.match(text):
+        readings = [(m[1], m[2] or m[4], m[3] or m[5])]
+    elif m := _YEAR_LAST.match(text):
+        readings = [(m[3], m[2], m[1]), (m[3], m[1], m[2])]
+    days: set[dt.date] = set()
+    for year, month, day in readings:
+        with contextlib.suppress(ValueError):  # no such day
+            days.add(dt.date(int(year), int(month), int(day)))
+    if len(days) > 1:
+        both = " or ".join(day.isoformat() for day in sorted(days))
+        msg = f"{name}={value!r} can mean {both}; write the one you mean."
+        raise ValueError(msg)
+    return sdmx.period_bound(days.pop() if days else value, name)
 
 
 # --------------------------------------------------------------------------- #
@@ -283,32 +344,118 @@ def _find_dimension(spec: sdmx.Structure, name: str) -> sdmx.Component:
     return found
 
 
+def _codes_with_data(spec: sdmx.Structure, dim: sdmx.Component) -> dict[str, str]:
+    """
+    This function returns a dimension's codes with data, and their names.
+
+    The code list Istat sends also holds the parents of the codes with data;
+    the constraint names only the codes with data themselves.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        dim (sdmx.Component): One of its dimensions.
+
+    Returns:
+        dict[str, str]: Code to name, in the list's order; the whole list
+        when the constraint does not name the dimension.
+    """
+    listing = spec.codelists.get(dim.codelist, {}) if dim.codelist else {}
+    named = spec.availability.codes.get(dim.id) if spec.availability else None
+    if named is None:
+        return dict(listing)
+    with_data = set(named)
+    return {code: name for code, name in listing.items() if code in with_data}
+
+
+def _unlisted(
+    spec: sdmx.Structure,
+    codes: Mapping[str, Iterable[str]],
+    *,
+    with_data: bool = False,
+) -> set[tuple[str, str]]:
+    """
+    This function returns the codes that a structure does not list.
+
+    A release can add codes, such as an edition, so these are the codes that
+    a structure read before it lacks. A code that differs from a listed one
+    only in its case is no such code.
+
+    Args:
+        spec (sdmx.Structure): The structure.
+        codes (Mapping[str, Iterable[str]]): Dimension id, in lower case, to
+            codes. A dimension without a code list is passed over.
+        with_data (bool): Return the codes listed without data as well.
+
+    Returns:
+        set[tuple[str, str]]: Dimension id and code of each.
+    """
+    found: set[tuple[str, str]] = set()
+    for dim in spec.dimensions:
+        listing = spec.codelists.get(dim.codelist) if dim.codelist else None
+        if listing:
+            if with_data:
+                listing = _codes_with_data(spec, dim)
+            known = {"", *(code.lower() for code in listing)}
+            asked = codes.get(dim.id.lower(), ())
+            found |= {(dim.id, code) for code in asked if code.lower() not in known}
+    return found
+
+
+def _quoted(codes: Sequence[str]) -> str:
+    """
+    This function lists codes for a message.
+
+    Args:
+        codes (Sequence[str]): The codes.
+
+    Returns:
+        str: The first of them in quotes, and how many more there are.
+    """
+    names = ", ".join(map(repr, codes[:_NAMED]))
+    more = len(codes) - _NAMED
+    return f"{names} and {more} more" if more > 0 else names
+
+
 def _check_codes(spec: sdmx.Structure, key: str) -> None:
     """
     This function checks every code of a key against its dimension's codes with data.
+
+    Istat also lists codes without data (a parent in a hierarchy). They are
+    refused like unknown ones: the answer would lack their series without a
+    word.
 
     Args:
         spec (sdmx.Structure): The structure.
         key (str): The key, one part per dimension.
 
     Raises:
-        ValueError: If a code has no data in its dimension (with a hint when
-            only its case differs).
+        ValueError: If codes have no data in their dimension. The message
+            names all of a dimension's, says which of them Istat lists all
+            the same and has a hint when only the case differs.
     """
     for dim, part in zip(spec.dimensions, key.split("."), strict=True):
         listing = spec.codelists.get(dim.codelist) if dim.codelist else None
         if not listing:
             continue
-        for code in filter(None, part.split("+")):
-            if code in listing:
-                continue
-            close = [c for c in listing if c.lower() == code.lower()]
-            hint = f" Did you mean {close[0]!r}?" if close else ""
-            msg = (
-                f"{code!r} is not a code with data in {spec.flow.id}'s "
-                f"{dim.id}.{hint} See codes({spec.flow.id!r}, {dim.id!r})."
-            )
-            raise ValueError(msg)
+        with_data = _codes_with_data(spec, dim)
+        asked = dict.fromkeys(filter(None, part.split("+")))
+        wrong = [code for code in asked if code not in with_data]
+        if not wrong:
+            continue
+        lower = {code.lower() for code in wrong}
+        close = [code for code in with_data if code.lower() in lower]
+        empty = [code for code in wrong if code in listing]
+        what = "is not a code" if len(wrong) == 1 else "are not codes"
+        msg = f"{_quoted(wrong)} {what} with data in {spec.flow.id}'s {dim.id}."
+        if empty:
+            msg += f" Istat lists {_quoted(empty)} without data."
+        if close:
+            msg += f" Did you mean {_quoted(close)}?"
+        msg += (
+            f" See codes({spec.flow.id!r}, {dim.id!r}). "
+            "A key given as text is not checked."
+        )
+        raise ValueError(msg)
 
 
 def _count(value: int | None, name: str) -> str | None:
