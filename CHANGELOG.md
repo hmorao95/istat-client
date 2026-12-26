@@ -45,8 +45,9 @@ All of these faults are in every release so far.
   `{"ref_area": None}`, `--dims "ref_area="`) asks for the whole dataflow, as no
   key does. For a dataflow with exactly three dimensions, such as `22_293`
   (demographic indicators), the request went to an address without the
-  dataflow, so it could not bring its data. A file updated with such a key may
-  be behind; the next `update_csv` brings it up to date.
+  dataflow, so it could not bring its data. With wrapkit 0.11.0 to 0.11.4 the
+  same happened to the key string `".."`. A file updated with such a key may be
+  behind; the next `update_csv` brings it up to date.
 - A complete structure message was refused as "not XML" when a chunk of the
   answer ended right after one of two tags inside it. This could stop
   `dimensions`, `codes`, `build_key`, `availability`, `last_updated`, mapping

@@ -682,8 +682,6 @@ class Istat(BaseClient):
         ref = _flow(flow)
         if isinstance(key, Mapping):
             key = self.build_key(flow, key)
-        # _key also turns dots alone, which leave every dimension open, into
-        # "all": the path ".../data/FLOW/.." would lose the dataflow.
         return ref, _key(key) if key is not None else "all"
 
     def _labels(

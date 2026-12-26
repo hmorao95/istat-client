@@ -37,6 +37,7 @@ def test_build_key_and_key_text() -> None:
     assert build_key(DIMS, {"sex": ["1", "2"], "AGE": "Y15-74"}) == "....1+2.Y15-74."
     assert parsing._key(" M.IT.. ") == "M.IT.."
     assert parsing._key("") == "all"
+    assert {parsing._key("." * dots) for dots in range(1, 8)} == {"all"}
     with pytest.raises(ValueError, match="not a series key"):
         parsing._key("M.IT/X")
 

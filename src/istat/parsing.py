@@ -120,9 +120,13 @@ def _key(key: str) -> str:
             series.
 
     Returns:
-        str: The key without blanks (``all`` for an empty one).
+        str: The key without blanks (``all`` for an empty one, or one of
+        dots only).
     """
-    return sdmx.key_text(key, example=_KEY_EXAMPLE)
+    text = sdmx.key_text(key, example=_KEY_EXAMPLE)
+    # Dots alone leave every dimension open. In an address ".." would take the
+    # dataflow out of the path; wrapkit before 0.11.5 leaves them as they are.
+    return text if text.strip(".") else "all"
 
 
 def _narrow_key(key: str, new: pd.DataFrame, fetched: pd.DataFrame) -> str:

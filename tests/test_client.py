@@ -175,13 +175,13 @@ def test_mapping_may_name_an_edition_released_since(
 def test_open_mapping_keeps_the_dataflow_in_the_address(count: int) -> None:
     """This function checks the address that is sent, for dataflows of one to seven dimensions."""
     client, sent = recorded_client(first_dimensions(count))
-    everything: list[dict[str, Any]] = [{}, {"freq": None}, {"FREQ": ""}]
+    dots = "." * (count - 1)
+    everything: list[Any] = [{}, {"freq": None}, {"FREQ": ""}, dots]
     for key in everything:
         client.data(FLOW, key)
     client.data(FLOW, {"freq": "M"})
     codes = ("M", "IT", "UNEM_R", "Y+N", "9", "Y15-74", "2026M12G2")
     client.data(FLOW, {DIMS[count - 1]: codes[count - 1]})
-    dots = "." * (count - 1)
     assert sent.paths[0].startswith(f"/availableconstraint/{REF}/all/all/all?")
     assert sent.paths[1:] == [
         *[f"/data/{REF}/all"] * len(everything),
